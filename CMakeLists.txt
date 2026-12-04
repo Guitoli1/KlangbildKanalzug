@@ -62,7 +62,14 @@ target_sources(KlangbildKanalzug PRIVATE
     Modules/Box/PluginProcessor.cpp    Modules/Box/PluginEditor.cpp
     Modules/Opto/PluginProcessor.cpp   Modules/Opto/PluginEditor.cpp
     Modules/EQ/PluginProcessor.cpp     Modules/EQ/PluginEditor.cpp
-    Modules/Raum/PluginProcessor.cpp   Modules/Raum/PluginEditor.cpp)
+    Modules/Raum/PluginProcessor.cpp   Modules/Raum/PluginEditor.cpp
+    Modules/Gate/PluginProcessor.cpp   Modules/Gate/PluginEditor.cpp
+    Modules/Wah/PluginProcessor.cpp    Modules/Wah/PluginEditor.cpp
+    Modules/Fuzz/PluginProcessor.cpp   Modules/Fuzz/PluginEditor.cpp
+    Modules/Sustain/PluginProcessor.cpp Modules/Sustain/PluginEditor.cpp
+    Modules/Chorus/PluginProcessor.cpp Modules/Chorus/PluginEditor.cpp
+    Modules/Vibe/PluginProcessor.cpp   Modules/Vibe/PluginEditor.cpp
+    Modules/Leslie/PluginProcessor.cpp Modules/Leslie/PluginEditor.cpp)
 
 target_include_directories(KlangbildKanalzug PRIVATE Shared)
 target_include_directories(KlangbildKanalzug SYSTEM PRIVATE

@@ -2,18 +2,26 @@
 
 using namespace vintage;
 
+namespace { juce::String u8 (const char* s) { return juce::String (juce::CharPointer_UTF8 (s)); } }
+
 KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p)
 {
     setLookAndFeel (&lnf);
 
-    for (int i = 0; i < KanalzugAudioProcessor::numModules; ++i)
+    for (int i = 0; i < numItems; ++i)
     {
         auto& t = tiles[(size_t) i];
-        t.key.setButtonText (KanalzugAudioProcessor::moduleInfos()[(size_t) i].title);
+        t.key.setButtonText (proc.itemTitle (i));
         t.key.setColour (juce::TextButton::buttonOnColourId, gold);
         t.key.getProperties().set ("noLamp", true);
-        t.key.onClick = [this, i] { selectModule (i); };
+        t.key.onClick = [this, i] { if (! suppressClick) selectModule (i); suppressClick = false; };
+        if (i != KanalzugAudioProcessor::kal)
+        {
+            t.key.addMouseListener (this, false);
+            t.key.setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+            t.key.setTooltip (u8 ("Klicken: bearbeiten \xc2\xb7 Ziehen: im Signalweg verschieben"));
+        }
         addAndMakeVisible (t.key);
 
         t.power.setButtonText ("x");
@@ -21,17 +29,17 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
         t.power.setColour (juce::ToggleButton::textColourId, logo);
         addAndMakeVisible (t.power);
         t.attachment = std::make_unique<ButtonAttachment> (proc.apvts, KanalzugAudioProcessor::onParamID (i), t.power);
+        shownTypes[(size_t) i] = proc.slotType (i);
     }
+    shownOrder = proc.getOrder();
 
-    // Position des Opto-Kompressors: nach der Box (Standard) oder vor dem Drive
-    optoPosSwitch.setButtonText ("x");
-    optoPosSwitch.getProperties().set ("lamp", (int) lampAmber.getARGB());
-    optoPosSwitch.getProperties().set ("onText", "VOR DRIVE");
-    optoPosSwitch.getProperties().set ("offText", "NACH BOX");
-    optoPosSwitch.setColour (juce::ToggleButton::textColourId, logo);
-    addAndMakeVisible (optoPosSwitch);
-    optoPosAttachment = std::make_unique<ButtonAttachment> (proc.apvts, "optopre", optoPosSwitch);
-    shownOptoPre = proc.isOptoBeforeDrive();
+    for (int t = 0; t < KanalzugAudioProcessor::numSlotTypes; ++t)
+    {
+        const juce::String s (KanalzugAudioProcessor::slotTypeTitles()[(size_t) t]);
+        typeBox.addItem (s.substring (0, 1) + s.substring (1).toLowerCase(), t + 1);
+    }
+    typeBox.getProperties().set ("plate", true);
+    addChildComponent (typeBox);
 
     outSlider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     outSlider.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
@@ -46,36 +54,48 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
     addAndMakeVisible (moduleHolder);
     addAndMakeVisible (modulePresets);
 
-    setSize (1120, 840);
-    selectModule (juce::jlimit (0, KanalzugAudioProcessor::numModules - 1, (int) proc.apvts.state.getProperty ("selected", 2)));
+    setSize (1280, 860);
+    selectModule (juce::jlimit (0, numItems - 1, (int) proc.apvts.state.getProperty ("selected", 2)));
     startTimerHz (60);
 }
 
 KanalzugAudioProcessorEditor::~KanalzugAudioProcessorEditor()
 {
     stopTimer();
+    typeAttachment.reset();
     moduleEditor.reset();
     setLookAndFeel (nullptr);
 }
 
 void KanalzugAudioProcessorEditor::selectModule (int index)
 {
-    if (index == selected && moduleEditor != nullptr)
+    if (index == selected && moduleEditor != nullptr && shownTypes[(size_t) index] == proc.slotType (index))
         return;
     selected = index;
+    shownTypes[(size_t) index] = proc.slotType (index);
     proc.apvts.state.setProperty ("selected", index, nullptr);
-    for (int i = 0; i < KanalzugAudioProcessor::numModules; ++i)
+    for (int i = 0; i < numItems; ++i)
         tiles[(size_t) i].key.setToggleState (i == index, juce::dontSendNotification);
 
     moduleEditor.reset();
-    moduleEditor.reset (proc.getModule (index).createEditorIfNeeded());
+    auto* module = proc.getItemProcessor (index);
+    moduleEditor.reset (module->createEditorIfNeeded());
     {
-        const juce::String t (KanalzugAudioProcessor::moduleInfos()[(size_t) index].title);
-        modulePresets.setTarget (&proc.getModule (index), kb::PresetBar::deviceFromTitle (t));
+        const auto t = proc.itemTitle (index);
+        modulePresets.setTarget (module, kb::PresetBar::deviceFromTitle (t));
         modulePresets.setTitleText ("MODUL " + t);
     }
     if (moduleEditor != nullptr)
         moduleHolder.addAndMakeVisible (*moduleEditor);
+
+    // Pedaltyp nur bei den Steckplätzen wählbar
+    typeAttachment.reset();
+    const bool slot = KanalzugAudioProcessor::isSlot (index);
+    typeBox.setVisible (slot);
+    if (slot)
+        typeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+            proc.apvts, KanalzugAudioProcessor::typeParamID (index), typeBox);
+
     layoutModuleEditor();
     repaint();
 }
@@ -96,41 +116,125 @@ void KanalzugAudioProcessorEditor::layoutModuleEditor()
 
 void KanalzugAudioProcessorEditor::timerCallback()
 {
-    if (proc.isOptoBeforeDrive() != shownOptoPre)
+    if (! dragging && proc.getOrder() != shownOrder)
     {
-        shownOptoPre = proc.isOptoBeforeDrive();
-        layoutTiles();
+        shownOrder = proc.getOrder();
+        layoutTiles (shownOrder);
         repaint();
     }
+
+    // Pedaltyp geändert (Menü oder Automation): Beschriftung und ggf. Oberfläche erneuern
+    for (int i = KanalzugAudioProcessor::numFixed; i < numItems; ++i)
+        if (proc.slotType (i) != shownTypes[(size_t) i])
+        {
+            tiles[(size_t) i].key.setButtonText (proc.itemTitle (i));
+            if (i == selected)
+                selectModule (i);
+            else
+                shownTypes[(size_t) i] = proc.slotType (i);
+        }
 
     constexpr float dt = 1.0f / 60.0f;
     vuLeft.update (proc.vuL.load(), proc.meterL.exchange (0.0f), dt);
     vuRight.update (proc.vuR.load(), proc.meterR.exchange (0.0f), dt);
 
-    for (int i = 0; i < KanalzugAudioProcessor::numModules; ++i)
+    for (int i = 0; i < numItems; ++i)
     {
         auto& key = tiles[(size_t) i].key;
-        const float alpha = proc.isModuleOn (i) ? 1.0f : 0.55f;   // ausgeschaltete Module etwas blasser
-        if (std::abs (key.getAlpha() - alpha) > 0.01f)
+        const float alpha = proc.isItemOn (i) ? 1.0f : 0.55f;   // ausgeschaltete Module etwas blasser
+        if (std::abs (key.getAlpha() - alpha) > 0.01f && i != dragItem)
             key.setAlpha (alpha);
     }
 }
 
-void KanalzugAudioProcessorEditor::layoutTiles()
+juce::Rectangle<int> KanalzugAudioProcessorEditor::tileBounds (int position) const
+{
+    const int tilesX = 24, tilesW = getWidth() - 48, gap = 12;
+    const int tw = (tilesW - gap * (numItems - 1)) / numItems;
+    return { tilesX + position * (tw + gap), 112, tw, 38 };
+}
+
+void KanalzugAudioProcessorEditor::layoutTiles (const Order& order, int skipItem)
 {
     // Kacheln in der aktuellen Signal-Reihenfolge anordnen
-    const int W = getWidth();
-    const int tilesX = 24, tilesW = W - 48;
-    const int gap = 18;
-    const int tw = (tilesW - gap * (KanalzugAudioProcessor::numModules - 1)) / KanalzugAudioProcessor::numModules;
-    const auto order = KanalzugAudioProcessor::orderFor (shownOptoPre);
-    for (int pos = 0; pos < KanalzugAudioProcessor::numModules; ++pos)
+    for (int pos = 0; pos < numItems; ++pos)
     {
-        auto& t = tiles[(size_t) order[(size_t) pos]];
-        const int x = tilesX + pos * (tw + gap);
-        t.key.setBounds (x, 108, tw, 38);
-        t.power.setBounds (x + (tw - 96) / 2, 148, 96, 32);
+        const int item = order[(size_t) pos];
+        if (item == skipItem)
+            continue;
+        auto& t = tiles[(size_t) item];
+        const auto b = tileBounds (pos);
+        t.key.setBounds (b);
+        t.power.setBounds (b.getCentreX() - 46, 152, 92, 32);
     }
+}
+
+int KanalzugAudioProcessorEditor::itemForComponent (juce::Component* c) const
+{
+    for (int i = 0; i < numItems; ++i)
+        if (&tiles[(size_t) i].key == c)
+            return i;
+    return -1;
+}
+
+void KanalzugAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
+{
+    dragItem = itemForComponent (e.eventComponent);
+    dragging = false;
+    suppressClick = false;
+    if (dragItem >= 0)
+        dragGrabX = e.getEventRelativeTo (this).x - tiles[(size_t) dragItem].key.getX();
+}
+
+void KanalzugAudioProcessorEditor::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragItem < 0 || dragItem == KanalzugAudioProcessor::kal)
+        return;
+    if (! dragging)
+    {
+        if (e.getDistanceFromDragStart() < 6)
+            return;
+        dragging = true;
+        suppressClick = true;
+        tiles[(size_t) dragItem].key.toFront (false);
+        tiles[(size_t) dragItem].power.toFront (false);
+    }
+
+    const auto pos = e.getEventRelativeTo (this).getPosition();
+    auto& t = tiles[(size_t) dragItem];
+    const int x = juce::jlimit (tileBounds (1).getX(), tileBounds (numItems - 1).getX(), pos.x - dragGrabX);
+    t.key.setTopLeftPosition (x, tileBounds (0).getY() - 6);
+    t.power.setTopLeftPosition (x + t.key.getWidth() / 2 - 46, 152 - 6);
+    t.key.setAlpha (0.9f);
+
+    // Einfügestelle nach der Mitte der gezogenen Kachel
+    const int step = tileBounds (1).getX() - tileBounds (0).getX();
+    const int target = juce::jlimit (1, numItems - 1, (x + t.key.getWidth() / 2 - tileBounds (0).getX()) / step);
+    Order o {};
+    int k = 0;
+    for (int item : shownOrder)
+        if (item != dragItem) o[(size_t) k++] = item;
+    for (int i = numItems - 1; i > target; --i) o[(size_t) i] = o[(size_t) i - 1];
+    o[(size_t) target] = dragItem;
+    if (o != dragOrder)
+    {
+        dragOrder = o;
+        layoutTiles (dragOrder, dragItem);
+        repaint();
+    }
+}
+
+void KanalzugAudioProcessorEditor::mouseUp (const juce::MouseEvent&)
+{
+    if (dragging)
+    {
+        proc.setOrder (dragOrder);
+        shownOrder = proc.getOrder();
+        dragging = false;
+        layoutTiles (shownOrder);
+        repaint();
+    }
+    dragItem = -1;
 }
 
 void KanalzugAudioProcessorEditor::renderTolex()
@@ -167,27 +271,44 @@ void KanalzugAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("KANALZUG", juce::Rectangle<float> (logoArea.getX() + sw + 12.0f, 24.0f, 220.0f, 32.0f), juce::Justification::centredLeft);
     g.setColour (logo.withAlpha (0.45f));
     g.setFont (lnf.labelFontRegular (12.0f));
-    g.drawText (juce::CharPointer_UTF8 ("Modul anklicken zum Bearbeiten \xc2\xb7 Schalter darunter: Modul an/aus"),
-                juce::Rectangle<float> (34.0f, 62.0f, 520.0f, 16.0f), juce::Justification::centredLeft);
+    g.drawText (u8 ("Klicken: bearbeiten \xc2\xb7 Ziehen: im Signalweg verschieben \xc2\xb7 Schalter darunter: an/aus"),
+                juce::Rectangle<float> (34.0f, 62.0f, 600.0f, 16.0f), juce::Justification::centredLeft);
 
     // Pfeile im Signalweg
     g.setColour (gold.withAlpha (0.7f));
-    const auto order = KanalzugAudioProcessor::orderFor (shownOptoPre);
-    for (int i = 0; i + 1 < KanalzugAudioProcessor::numModules; ++i)
+    const auto& order = dragging ? dragOrder : shownOrder;
+    for (int i = 0; i + 1 < numItems; ++i)
     {
-        const auto a = tiles[(size_t) order[(size_t) i]].key.getBounds().toFloat(), b = tiles[(size_t) order[(size_t) i + 1]].key.getBounds().toFloat();
-        const float y = a.getCentreY(), x0 = a.getRight() + 3.0f, x1 = b.getX() - 3.0f;
+        const auto a = tileBounds (i).toFloat(), b = tileBounds (i + 1).toFloat();
+        const float y = a.getCentreY(), x0 = a.getRight() + 2.0f, x1 = b.getX() - 2.0f;
         g.drawLine (x0, y, x1 - 4.0f, y, 1.6f);
         juce::Path head;
-        head.addTriangle (x1, y, x1 - 6.0f, y - 4.0f, x1 - 6.0f, y + 4.0f);
+        head.addTriangle (x1, y, x1 - 5.0f, y - 4.0f, x1 - 5.0f, y + 4.0f);
         g.fillPath (head);
     }
+    juce::ignoreUnused (order);
 
-    // Beschriftung Opto-Schalter
-    g.setColour (gold.withAlpha (0.85f));
-    g.setFont (lnf.labelFont (11.0f, 0.2f));
-    g.drawText ("OPTO-POSITION", optoPosSwitch.getBounds().toFloat().withY ((float) optoPosSwitch.getY() - 18.0f).withHeight (14.0f).expanded (20.0f, 0.0f),
-                juce::Justification::centred);
+    // Pedal-Steckplätze mit einem goldenen Strich markieren
+    for (int i = KanalzugAudioProcessor::numFixed; i < numItems; ++i)
+    {
+        const auto b = tiles[(size_t) i].key.getBounds().toFloat();
+        g.setColour (gold.withAlpha (0.8f));
+        g.fillRoundedRectangle (b.getX() + 10.0f, b.getY() - 6.0f, b.getWidth() - 20.0f, 3.0f, 1.5f);
+    }
+    if (dragging)
+    {
+        const auto b = tileBounds (juce::jmax (1, (int) std::distance (dragOrder.begin(), std::find (dragOrder.begin(), dragOrder.end(), dragItem))));
+        g.setColour (gold.withAlpha (0.35f));
+        g.drawRoundedRectangle (b.toFloat().expanded (3.0f), 6.0f, 1.5f);
+    }
+
+    // Beschriftung Pedaltyp
+    if (typeBox.isVisible())
+    {
+        g.setColour (gold.withAlpha (0.85f));
+        g.setFont (lnf.labelFont (11.0f, 0.2f));
+        g.drawText ("PEDALTYP", typeLabel.toFloat(), juce::Justification::centredLeft);
+    }
 
     // Ausgang
     const auto ob = outSlider.getBounds().toFloat();
@@ -212,12 +333,13 @@ void KanalzugAudioProcessorEditor::resized()
     vuLeft.setBounds (W - 24 - 150 - 10 - 150, 8, 150, 96);
     outSlider.setBounds (W - 24 - 320 - 86, 14, 78, 74);
 
-    header = { 0, 0, W, 186 };
-    optoPosSwitch.setBounds (W - 24 - 320 - 86 - 150, 36, 130, 40);
-    layoutTiles();
+    header = { 0, 0, W, 190 };
+    typeLabel = { W - 24 - 320 - 86 - 200, 26, 180, 14 };
+    typeBox.setBounds (W - 24 - 320 - 86 - 200, 44, 180, 30);
+    layoutTiles (shownOrder);
 
-    modulePresets.setBounds (16, 190, W - 32, kb::PresetBar::height);
-    moduleArea = juce::Rectangle<int> (16, 190 + kb::PresetBar::height + 10, W - 32, getHeight() - 190 - kb::PresetBar::height - 10 - 14);
+    modulePresets.setBounds (16, 194, W - 32, kb::PresetBar::height);
+    moduleArea = juce::Rectangle<int> (16, 194 + kb::PresetBar::height + 10, W - 32, getHeight() - 194 - kb::PresetBar::height - 10 - 14);
     renderTolex();
     layoutModuleEditor();
 }

@@ -2,10 +2,9 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
-// Der Kanalzug verkettet alle Klangbild-Plugins als Module:
-// Kalibrator → Drive → Duo → Box → Opto → EQ → Raum
-// wahlweise mit dem Opto vor dem Drive (Kompressor vor dem Amp):
-// Kalibrator → Opto → Drive → Duo → Box → EQ → Raum
+// Der Kanalzug verkettet die Klangbild-Plugins als Module. Der Kalibrator steht immer vorn,
+// alle anderen Kacheln – feste Module und vier frei belegbare Pedal-Steckplätze – lassen sich
+// in der Oberfläche per Ziehen in jede Reihenfolge bringen.
 class KanalzugAudioProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
@@ -37,41 +36,68 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     //==========================================================================
-    struct ModuleInfo { const char* id; const char* title; bool defaultOn; };
-    static const std::array<ModuleInfo, 7>& moduleInfos();
-    static constexpr int numModules = 7;
+    // Kacheln: 0–7 feste Module, 8–11 Pedal-Steckplätze
+    static constexpr int numFixed = 8, numSlots = 4, numItems = numFixed + numSlots, numSlotTypes = 6;
+    enum Fixed { kal = 0, drive, duo, box, opto, eq, raum, gate };
+    struct ItemInfo { const char* id; const char* title; bool defaultOn; };
+    static const std::array<ItemInfo, numItems>& itemInfos();
+    static const std::array<const char*, numSlotTypes>& slotTypeTitles();
+    using Order = std::array<int, numItems>;
+    static Order defaultOrder();
+    static bool isSlot (int item) { return item >= numFixed; }
 
-    juce::AudioProcessor& getModule (int index) { return *modules[(size_t) index].processor; }
-    bool isModuleOn (int index) const { return modules[(size_t) index].on->load() > 0.5f; }
-    static constexpr int optoIndex = 4;
-    bool isOptoBeforeDrive() const { return optoPre->load() > 0.5f; }
-    // Reihenfolge der Module im Signalweg (Indizes in moduleInfos)
-    static std::array<int, 7> orderFor (bool optoBeforeDrive)
-    {
-        return optoBeforeDrive ? std::array<int, 7> { 0, 4, 1, 2, 3, 5, 6 } : std::array<int, 7> { 0, 1, 2, 3, 4, 5, 6 };
-    }
-    static juce::String onParamID (int index) { return juce::String ("on_") + moduleInfos()[(size_t) index].id; }
+    static juce::String onParamID (int item)   { return juce::String ("on_") + itemInfos()[(size_t) item].id; }
+    static juce::String typeParamID (int item) { return juce::String ("type_") + itemInfos()[(size_t) item].id; }
+
+    juce::String itemTitle (int item) const;          // bei Steckplätzen der gewählte Pedaltyp
+    bool isItemOn (int item) const { return onParams[(size_t) item]->load() > 0.5f; }
+    int slotType (int item) const { return isSlot (item) ? juce::roundToInt (typeParams[(size_t) (item - numFixed)]->load()) : -1; }
+    juce::AudioProcessor* getItemProcessor (int item);   // nur Message-Thread
+
+    Order getOrder() const { return unpack (orderPacked.load()); }
+    void setOrder (const Order&);                       // nur Message-Thread
 
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<float> vuL { 0 }, vuR { 0 }, meterL { 0 }, meterR { 0 };
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    void timerCallback() override;   // Latenz der Module an den Host melden
+    void timerCallback() override;   // Latenz melden, gewählte Pedaltypen bereitstellen
+    juce::AudioProcessor* ensureSlotInstance (int slot, int type);
+    static std::unique_ptr<juce::AudioProcessor> makeSlotProcessor (int type);
+    static juce::uint64 pack (const Order&);
+    static Order unpack (juce::uint64);
+    static bool isValid (const Order&);
+    void processItem (int item, juce::AudioBuffer<float>&, int n);
 
-    struct Module
+    struct Fx
     {
         std::unique_ptr<juce::AudioProcessor> processor;
-        std::atomic<float>* on = nullptr;
         juce::SmoothedValue<float> mix;
     };
-    std::array<Module, numModules> modules;
+    std::array<Fx, numFixed> fixedFx;
+
+    struct Slot
+    {
+        std::array<std::unique_ptr<juce::AudioProcessor>, numSlotTypes> inst;
+        std::array<std::atomic<bool>, numSlotTypes> ready {};
+        int activeType = -1;                 // Audio-Thread
+        juce::SmoothedValue<float> mix;
+    };
+    std::array<Slot, numSlots> slots;
+
+    std::array<std::atomic<float>*, numItems> onParams {};
+    std::array<std::atomic<float>*, numSlots> typeParams {};
+    std::atomic<juce::uint64> orderPacked { 0 };
+    juce::uint64 activeOrder = 0;            // Audio-Thread
+    juce::CriticalSection prepareLock;
+    bool prepared = false;
 
     juce::AudioBuffer<float> dry;
     juce::MidiBuffer midi;
     std::atomic<float>* pOut = nullptr;
-    std::atomic<float>* optoPre = nullptr;
-    bool activeOptoPre = false;              // im Audio-Thread gültige Reihenfolge
+    std::atomic<float>* pWah = nullptr;
+    float lastWah = -1.0f;
     juce::SmoothedValue<float> smSwap;       // kurzes Ab-/Aufblenden beim Umstecken
     juce::SmoothedValue<float> smOut;
     float vuStateL = 0, vuStateR = 0, vuCoef = 0.001f;

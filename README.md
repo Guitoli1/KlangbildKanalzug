@@ -9,21 +9,19 @@ gebaut mit [JUCE](https://juce.com).
 
 ## Signalweg
 
-**Kalibrator → Drive → Duo → Box → Opto → EQ → Raum → Ausgang**
+Standard: **Kalibrator → Gate → Pedal 1 (Wah) → Pedal 2 (Sustain) → Drive → Duo → Box → Opto → EQ → Pedal 3 (Chorus) → Pedal 4 (Vibe) → Raum → Ausgang**
 
-Mit dem Schalter **OPTO-POSITION** oben kann der Kompressor wahlweise **vor den Drive** (also vor den Amp):
-
-**Kalibrator → Opto → Drive → Duo → Box → EQ → Raum → Ausgang**
-
-- *Nach Box* (Standard): der Kompressor glättet den fertigen Gitarrensound – wie im Studio am Mischpult.
-- *Vor Drive*: wie ein Kompressor-Pedal vor dem Amp – mehr Sustain, gleichmäßigere Verzerrung,
-  leise Töne kommen besser durch. Die Kacheln ordnen sich passend um; das Umschalten ist knackfrei.
-  Tipp: Makeup des Opto im Blick behalten – er bestimmt jetzt, wie heiß Drive und NAM-Profil angefahren werden.
+**Umstecken per Ziehen:** Jede Kachel (außer dem Kalibrator, der immer vorn steht) lässt sich mit der Maus
+an eine andere Stelle im Signalweg ziehen – z. B. das Wah hinter den Fuzz, den Opto vor den Drive
+oder den Chorus hinter den Hall. Das Umstecken wird kurz übergeblendet und knackt nicht; die Reihenfolge
+wird mit dem Song bzw. Preset gespeichert.
 
 | Modul | Aufgabe |
 |---|---|
 | Kalibrator | Eingangspegel passend zu den NAM-Profilen |
-| Drive | Overdrive/Booster vor dem Amp (neu) |
+| Gate | Noise Gate gegen Rauschen und Brummen (Schwelle mit Hysterese, Halten, Release, Tiefe) – neu |
+| Pedal 1–4 | frei belegbare Steckplätze: **Wah, Fuzz, Sustain, Chorus, Vibe** oder **Leslie** – neu |
+| Drive | Overdrive/Booster vor dem Amp |
 | Duo | zwei NAM-Profile mischen (Mix oder Stereo) |
 | Box | zwei Boxen-IRs mit automatischem Ausrichten |
 | Opto | Opto-Kompressor mit Röhrenstufe |
@@ -31,12 +29,16 @@ Mit dem Schalter **OPTO-POSITION** oben kann der Kompressor wahlweise **vor den 
 | Raum | Doubler, Bandecho, Federhall |
 
 - Oben auf ein Modul klicken → darunter erscheint seine vollständige Oberfläche (wie im Einzel-Plugin).
+- **Pedaltyp:** Steckplatz anklicken, oben rechts unter **PEDALTYP** das Pedal wählen. Jeder Steckplatz merkt
+  sich die Einstellungen aller schon benutzten Pedale – beim Zurückwechseln ist alles wieder da.
 - Mit dem Kippschalter unter jedem Modul wird es an- oder ausgeschaltet. Ausgeschaltete Module
   kosten keine Rechenleistung; beim Umschalten wird kurz übergeblendet (kein Knacken).
-- Standardmäßig an: Kalibrator, Duo, Box, Raum. Aus: Drive, Opto, EQ.
+- Standardmäßig an: Kalibrator, Duo, Box, Raum. Aus: Gate, Pedale, Drive, Opto, EQ.
 - **Ein Sound = ein Preset:** Über das Preset-Menü von Logic („Speichern unter …“) wird der komplette
-  Kanalzug inklusive aller geladenen NAM-Profile und IRs gespeichert.
-- Für Automation stehen die An/Aus-Schalter der Module und der Ausgangspegel zur Verfügung.
+  Kanalzug inklusive Reihenfolge, Pedalen, NAM-Profilen und IRs gespeichert.
+- Für Automation: An/Aus-Schalter aller Module, Pedaltypen, Ausgangspegel und **Wah-Pedal**
+  (steuert alle Wahs in den Steckplätzen – z. B. mit einem Expression-Pedal über Logics Controller-Zuweisung).
+- Ältere Songs laden unverändert; war der Opto „vor Drive“ gestellt, steht er auch jetzt vor dem Drive.
 - Tipp für zwei Amps im Stereobild: Duo **und** Box auf *Stereo* stellen. Auf einer Mono-Spur
   den Kanalzug als **Mono → Stereo** einsetzen.
 
@@ -75,8 +77,8 @@ Tab **Actions** → letzter grüner Lauf → **Artifacts** → `Klangbild-Kanalz
 | Ordner | Inhalt |
 |---|---|
 | `Source/` | Kanalzug: Verkettung, Überblenden, Zustand, Oberfläche |
-| `Modules/` | die einzelnen Plugins als Module (Kal, Drive, Duo, Box, Opto, EQ, Raum) |
-| `Shared/VintageUI.*` | gemeinsame Vintage-Oberflächenbausteine |
+| `Modules/` | die einzelnen Plugins als Module (Kal, Gate, Drive, Duo, Box, Opto, EQ, Raum, Wah, Fuzz, Sustain, Chorus, Vibe, Leslie) |
+| `Shared/` | gemeinsame Bausteine (Vintage-Oberfläche, Presets, EQ-Filter) |
 | `ThirdParty/` | NeuralAmpModelerCore (MIT), AudioDSPTools (MIT), Eigen (MPL2), nlohmann/json (MIT) |
 
 ## Lizenzen

@@ -3,7 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
-#include "../EQ/EQDsp.h"
+#include "EQDsp.h"
 
 class BoxAudioProcessor : public juce::AudioProcessor
 {

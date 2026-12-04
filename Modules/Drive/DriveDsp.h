@@ -10,7 +10,7 @@
 
 #include <cmath>
 #include <algorithm>
-#include "../EQ/EQDsp.h"
+#include "EQDsp.h"
 
 namespace drive
 {

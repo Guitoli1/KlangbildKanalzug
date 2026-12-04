@@ -33,11 +33,25 @@ private:
     KanalzugAudioProcessor& proc;
     VintageLookAndFeel lnf;
 
-    std::array<Tile, KanalzugAudioProcessor::numModules> tiles;
-    juce::ToggleButton optoPosSwitch;
-    std::unique_ptr<ButtonAttachment> optoPosAttachment;
-    bool shownOptoPre = false;
-    void layoutTiles();
+    using Order = KanalzugAudioProcessor::Order;
+    static constexpr int numItems = KanalzugAudioProcessor::numItems;
+    std::array<Tile, numItems> tiles;
+    std::array<int, numItems> shownTypes {};
+    Order shownOrder {};
+    void layoutTiles (const Order& order, int skipItem = -1);
+    juce::Rectangle<int> tileBounds (int position) const;
+
+    // Kacheln per Ziehen umstecken
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    int itemForComponent (juce::Component*) const;
+    int dragItem = -1, dragGrabX = 0;
+    bool dragging = false, suppressClick = false;
+    Order dragOrder {};
+
+    juce::ComboBox typeBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> typeAttachment;
 
     juce::Slider outSlider;
     std::unique_ptr<SliderAttachment> outAttachment;
@@ -48,7 +62,7 @@ private:
     std::unique_ptr<juce::AudioProcessorEditor> moduleEditor;
     int selected = -1;
 
-    juce::Rectangle<int> header, moduleArea;
+    juce::Rectangle<int> header, moduleArea, typeLabel;
     juce::Image tolexImage;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KanalzugAudioProcessorEditor)
