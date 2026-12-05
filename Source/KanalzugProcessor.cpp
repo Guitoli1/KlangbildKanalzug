@@ -16,6 +16,7 @@
 #include "../Modules/Chorus/PluginProcessor.h"
 #include "../Modules/Vibe/PluginProcessor.h"
 #include "../Modules/Leslie/PluginProcessor.h"
+#include "../Modules/Phaser/PluginProcessor.h"
 
 const std::array<KanalzugAudioProcessor::ItemInfo, KanalzugAudioProcessor::numItems>& KanalzugAudioProcessor::itemInfos()
 {
@@ -38,7 +39,7 @@ const std::array<KanalzugAudioProcessor::ItemInfo, KanalzugAudioProcessor::numIt
 
 const std::array<const char*, KanalzugAudioProcessor::numSlotTypes>& KanalzugAudioProcessor::slotTypeTitles()
 {
-    static const std::array<const char*, numSlotTypes> t = { "WAH", "FUZZ", "SUSTAIN", "CHORUS", "VIBE", "LESLIE" };
+    static const std::array<const char*, numSlotTypes> t = { "WAH", "FUZZ", "SUSTAIN", "CHORUS", "VIBE", "LESLIE", "PHASER" };
     return t;
 }
 
@@ -57,7 +58,8 @@ std::unique_ptr<juce::AudioProcessor> KanalzugAudioProcessor::makeSlotProcessor 
         case 2:  return std::make_unique<SustainAudioProcessor>();
         case 3:  return std::make_unique<ChorusAudioProcessor>();
         case 4:  return std::make_unique<VibeAudioProcessor>();
-        default: return std::make_unique<LeslieAudioProcessor>();
+        case 5:  return std::make_unique<LeslieAudioProcessor>();
+        default: return std::make_unique<PhaserAudioProcessor>();
     }
 }
 

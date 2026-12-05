@@ -20,7 +20,7 @@ wird mit dem Song bzw. Preset gespeichert.
 |---|---|
 | Kalibrator | Eingangspegel passend zu den NAM-Profilen |
 | Gate | Noise Gate gegen Rauschen und Brummen (Schwelle mit Hysterese, Halten, Release, Tiefe) – neu |
-| Pedal 1–4 | frei belegbare Steckplätze: **Wah, Fuzz, Sustain, Chorus, Vibe** oder **Leslie** – neu |
+| Pedal 1–4 | frei belegbare Steckplätze: **Wah, Fuzz, Sustain, Chorus, Vibe, Leslie** oder **Phaser** – neu |
 | Drive | Overdrive/Booster vor dem Amp |
 | Duo | zwei NAM-Profile mischen (Mix oder Stereo) |
 | Box | zwei Boxen-IRs mit automatischem Ausrichten |
@@ -77,7 +77,7 @@ Tab **Actions** → letzter grüner Lauf → **Artifacts** → `Klangbild-Kanalz
 | Ordner | Inhalt |
 |---|---|
 | `Source/` | Kanalzug: Verkettung, Überblenden, Zustand, Oberfläche |
-| `Modules/` | die einzelnen Plugins als Module (Kal, Gate, Drive, Duo, Box, Opto, EQ, Raum, Wah, Fuzz, Sustain, Chorus, Vibe, Leslie) |
+| `Modules/` | die einzelnen Plugins als Module (Kal, Gate, Drive, Duo, Box, Opto, EQ, Raum, Wah, Fuzz, Sustain, Chorus, Vibe, Leslie, Phaser) |
 | `Shared/` | gemeinsame Bausteine (Vintage-Oberfläche, Presets, EQ-Filter) |
 | `ThirdParty/` | NeuralAmpModelerCore (MIT), AudioDSPTools (MIT), Eigen (MPL2), nlohmann/json (MIT) |
 

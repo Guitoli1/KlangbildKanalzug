@@ -18,7 +18,7 @@ juce::String u8 (const char* s) { return juce::String (juce::CharPointer_UTF8 (s
 juce::AudioProcessorValueTreeState::ParameterLayout GateAudioProcessor::createLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout l;
-    l.add (std::make_unique<APF> (juce::ParameterID { "thr", 1 }, "Schwelle", juce::NormalisableRange<float> (-90.0f, -10.0f, 0.1f), -60.0f, dB()));
+    l.add (std::make_unique<APF> (juce::ParameterID { "thr", 1 }, "Schwelle", juce::NormalisableRange<float> (-90.0f, -10.0f, 0.1f), -56.0f, dB()));
     l.add (std::make_unique<APF> (juce::ParameterID { "range", 1 }, "Tiefe", juce::NormalisableRange<float> (-80.0f, 0.0f, 0.1f), -60.0f, dB()));
     l.add (std::make_unique<APF> (juce::ParameterID { "hold", 1 }, "Halten", juce::NormalisableRange<float> (0.0f, 300.0f, 1.0f), 40.0f, ms()));
     juce::NormalisableRange<float> rel (10.0f, 1000.0f, 1.0f);
@@ -31,11 +31,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout GateAudioProcessor::createLa
 const std::vector<GateAudioProcessor::Preset>& GateAudioProcessor::presets()
 {
     static const std::vector<Preset> p = {
-        { "Standard",                              { { "thr", -60 }, { "range", -60 }, { "hold", 40 },  { "release", 120 } } },
+        { "Standard",                              { { "thr", -56 }, { "range", -60 }, { "hold", 40 },  { "release", 120 } } },
         { "High-Gain \xe2\x80\x93 straff",         { { "thr", -50 }, { "range", -80 }, { "hold", 15 },  { "release", 50 } } },
-        { "High-Gain \xe2\x80\x93 Ausklang lassen",{ { "thr", -58 }, { "range", -70 }, { "hold", 80 },  { "release", 400 } } },
-        { "Crunch \xe2\x80\x93 sanft",             { { "thr", -66 }, { "range", -24 }, { "hold", 60 },  { "release", 250 } } },
-        { "Clean \xe2\x80\x93 nur Brummen weg",    { { "thr", -72 }, { "range", -18 }, { "hold", 100 }, { "release", 500 } } },
+        { "High-Gain \xe2\x80\x93 Ausklang lassen",{ { "thr", -54 }, { "range", -70 }, { "hold", 80 },  { "release", 400 } } },
+        { "Crunch \xe2\x80\x93 sanft",             { { "thr", -60 }, { "range", -24 }, { "hold", 60 },  { "release", 250 } } },
+        { "Clean \xe2\x80\x93 nur Brummen weg",    { { "thr", -66 }, { "range", -18 }, { "hold", 100 }, { "release", 500 } } },
         { "Funk \xe2\x80\x93 knackige Pausen",     { { "thr", -48 }, { "range", -80 }, { "hold", 5 },   { "release", 30 } } },
         { "Fuzz \xe2\x80\x93 Rauschen z\xc3\xa4hmen", { { "thr", -54 }, { "range", -40 }, { "hold", 50 },  { "release", 200 } } },
     };
@@ -164,3 +164,7 @@ juce::AudioProcessorEditor* GateAudioProcessor::createEditor()
     return new kb::ScaledEditor (*this, new GateAudioProcessorEditor (*this));
 #endif
 }
+
+#ifndef KB_EMBEDDED
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new GateAudioProcessor(); }
+#endif

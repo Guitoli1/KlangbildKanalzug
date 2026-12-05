@@ -37,7 +37,7 @@ public:
 
     //==========================================================================
     // Kacheln: 0–7 feste Module, 8–11 Pedal-Steckplätze
-    static constexpr int numFixed = 8, numSlots = 4, numItems = numFixed + numSlots, numSlotTypes = 6;
+    static constexpr int numFixed = 8, numSlots = 4, numItems = numFixed + numSlots, numSlotTypes = 7;
     enum Fixed { kal = 0, drive, duo, box, opto, eq, raum, gate };
     struct ItemInfo { const char* id; const char* title; bool defaultOn; };
     static const std::array<ItemInfo, numItems>& itemInfos();
