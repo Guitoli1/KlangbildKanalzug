@@ -19,11 +19,11 @@ struct Tap
         gain.reset (sr, 0.02);
         gain.setCurrentAndTargetValue (open.load() && mute.load() ? 0.0f : 1.0f);
     }
-    void feed (const float* L, const float* R, int n)
+    void feed (const float* L, const float* R, int n)   // R darf nullptr sein (Mono)
     {
         if (! open.load()) return;
         for (int i = 0; i < n; ++i)
-            input.push (0.5f * (L[i] + R[i]));
+            input.push (R != nullptr ? 0.5f * (L[i] + R[i]) : L[i]);
     }
     void applyMute (float* L, float* R, int n)
     {
@@ -32,7 +32,8 @@ struct Tap
         for (int i = 0; i < n; ++i)
         {
             const float g = gain.getNextValue();
-            L[i] *= g; R[i] *= g;
+            L[i] *= g;
+            if (R != nullptr) R[i] *= g;
         }
     }
     void save (juce::XmlElement& e) const { e.setAttribute ("tunerMute", mute.load() ? 1 : 0); e.setAttribute ("tunerRefA", (double) refA.load()); }
@@ -72,7 +73,7 @@ public:
         refKnob.onValueChange = [this] { tap.refA.store ((float) refKnob.getValue()); };
         addAndMakeVisible (refKnob);
 
-        closeButton.setButtonText (juce::String (juce::CharPointer_UTF8 ("ZUR\xc3\x9c" "CK ZUM MODUL")));
+        closeButton.setButtonText ("SCHLIESSEN");
         closeButton.onClick = [this] { if (onClose) onClose(); };
         addAndMakeVisible (closeButton);
     }
