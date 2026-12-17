@@ -20,7 +20,7 @@ wird mit dem Song bzw. Preset gespeichert.
 |---|---|
 | Kalibrator | Eingangspegel passend zu den NAM-Profilen |
 | Gate | Noise Gate gegen Rauschen und Brummen (Schwelle mit Hysterese, Halten, Release, Tiefe) – neu |
-| Pedal 1–4 | frei belegbare Steckplätze: **Wah, Fuzz, Sustain, Chorus, Vibe, Leslie** oder **Phaser** – neu |
+| Pedal 1–4 | frei belegbare Steckplätze: **Wah, Fuzz, Sustain, Chorus, Vibe, Leslie, Phaser, Analog** (Eimerketten-Delay) oder **Oktave** (Oktaver/Harmonizer) – neu |
 | Drive | Overdrive/Booster vor dem Amp |
 | Duo | zwei NAM-Profile mischen (Mix oder Stereo) |
 | Box | zwei Boxen-IRs mit automatischem Ausrichten |
@@ -31,6 +31,11 @@ wird mit dem Song bzw. Preset gespeichert.
 - Oben auf ein Modul klicken → darunter erscheint seine vollständige Oberfläche (wie im Einzel-Plugin).
 - **Pedaltyp:** Steckplatz anklicken, oben rechts unter **PEDALTYP** das Pedal wählen. Jeder Steckplatz merkt
   sich die Einstellungen aller schon benutzten Pedale – beim Zurückwechseln ist alles wieder da.
+- **Stimmgerät:** Knopf **STIMMGERÄT** oben – das Zeigerinstrument legt sich über den Modulbereich und misst den
+  Eingang vor allen Modulen. Schalter *STUMM/DURCH* bestimmt, ob beim Stimmen etwas zu hören ist; Kammerton 430 – 450 Hz.
+
+  ![Stimmgerät im Kanalzug](docs/stimmgeraet.png)
+
 - Mit dem Kippschalter unter jedem Modul wird es an- oder ausgeschaltet. Ausgeschaltete Module
   kosten keine Rechenleistung; beim Umschalten wird kurz übergeblendet (kein Knacken).
 - Standardmäßig an: Kalibrator, Duo, Box, Raum. Aus: Gate, Pedale, Drive, Opto, EQ.
@@ -77,7 +82,7 @@ Tab **Actions** → letzter grüner Lauf → **Artifacts** → `Klangbild-Kanalz
 | Ordner | Inhalt |
 |---|---|
 | `Source/` | Kanalzug: Verkettung, Überblenden, Zustand, Oberfläche |
-| `Modules/` | die einzelnen Plugins als Module (Kal, Gate, Drive, Duo, Box, Opto, EQ, Raum, Wah, Fuzz, Sustain, Chorus, Vibe, Leslie, Phaser) |
+| `Modules/` | die einzelnen Plugins als Module (Kal, Gate, Drive, Duo, Box, Opto, EQ, Raum, Wah, Fuzz, Sustain, Chorus, Vibe, Leslie, Phaser, Analog, Oktave) |
 | `Shared/` | gemeinsame Bausteine (Vintage-Oberfläche, Presets, EQ-Filter) |
 | `ThirdParty/` | NeuralAmpModelerCore (MIT), AudioDSPTools (MIT), Eigen (MPL2), nlohmann/json (MIT) |
 

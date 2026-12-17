@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "TunerPanel.h"
 
 // Der Kanalzug verkettet die Klangbild-Plugins als Module. Der Kalibrator steht immer vorn,
 // alle anderen Kacheln – feste Module und vier frei belegbare Pedal-Steckplätze – lassen sich
@@ -37,7 +38,7 @@ public:
 
     //==========================================================================
     // Kacheln: 0–7 feste Module, 8–11 Pedal-Steckplätze
-    static constexpr int numFixed = 8, numSlots = 4, numItems = numFixed + numSlots, numSlotTypes = 7;
+    static constexpr int numFixed = 8, numSlots = 4, numItems = numFixed + numSlots, numSlotTypes = 9;
     enum Fixed { kal = 0, drive, duo, box, opto, eq, raum, gate };
     struct ItemInfo { const char* id; const char* title; bool defaultOn; };
     static const std::array<ItemInfo, numItems>& itemInfos();
@@ -59,6 +60,7 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<float> vuL { 0 }, vuR { 0 }, meterL { 0 }, meterR { 0 };
+    tuner::Tap tunerTap;                     // eingebautes Stimmgerät (misst den Eingang)
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();

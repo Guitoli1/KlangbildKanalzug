@@ -70,7 +70,9 @@ target_sources(KlangbildKanalzug PRIVATE
     Modules/Chorus/PluginProcessor.cpp Modules/Chorus/PluginEditor.cpp
     Modules/Vibe/PluginProcessor.cpp   Modules/Vibe/PluginEditor.cpp
     Modules/Leslie/PluginProcessor.cpp Modules/Leslie/PluginEditor.cpp
-    Modules/Phaser/PluginProcessor.cpp Modules/Phaser/PluginEditor.cpp)
+    Modules/Phaser/PluginProcessor.cpp Modules/Phaser/PluginEditor.cpp
+    Modules/Analog/PluginProcessor.cpp Modules/Analog/PluginEditor.cpp
+    Modules/Oktave/PluginProcessor.cpp Modules/Oktave/PluginEditor.cpp)
 
 target_include_directories(KlangbildKanalzug PRIVATE Shared)
 target_include_directories(KlangbildKanalzug SYSTEM PRIVATE

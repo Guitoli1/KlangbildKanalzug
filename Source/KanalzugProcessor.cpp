@@ -17,6 +17,8 @@
 #include "../Modules/Vibe/PluginProcessor.h"
 #include "../Modules/Leslie/PluginProcessor.h"
 #include "../Modules/Phaser/PluginProcessor.h"
+#include "../Modules/Analog/PluginProcessor.h"
+#include "../Modules/Oktave/PluginProcessor.h"
 
 const std::array<KanalzugAudioProcessor::ItemInfo, KanalzugAudioProcessor::numItems>& KanalzugAudioProcessor::itemInfos()
 {
@@ -39,7 +41,7 @@ const std::array<KanalzugAudioProcessor::ItemInfo, KanalzugAudioProcessor::numIt
 
 const std::array<const char*, KanalzugAudioProcessor::numSlotTypes>& KanalzugAudioProcessor::slotTypeTitles()
 {
-    static const std::array<const char*, numSlotTypes> t = { "WAH", "FUZZ", "SUSTAIN", "CHORUS", "VIBE", "LESLIE", "PHASER" };
+    static const std::array<const char*, numSlotTypes> t = { "WAH", "FUZZ", "SUSTAIN", "CHORUS", "VIBE", "LESLIE", "PHASER", "ANALOG", "OKTAVE" };
     return t;
 }
 
@@ -59,7 +61,9 @@ std::unique_ptr<juce::AudioProcessor> KanalzugAudioProcessor::makeSlotProcessor 
         case 3:  return std::make_unique<ChorusAudioProcessor>();
         case 4:  return std::make_unique<VibeAudioProcessor>();
         case 5:  return std::make_unique<LeslieAudioProcessor>();
-        default: return std::make_unique<PhaserAudioProcessor>();
+        case 6:  return std::make_unique<PhaserAudioProcessor>();
+        case 7:  return std::make_unique<AnalogAudioProcessor>();
+        default: return std::make_unique<OktaveAudioProcessor>();
     }
 }
 
@@ -234,6 +238,7 @@ void KanalzugAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     smOut.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (pOut->load()));
     vuCoef = (float) (1.0 - std::exp (-1.0 / (0.01 * sr)));
     vuStateL = vuStateR = 0;
+    tunerTap.prepare (sr);
     lastWah = pWah->load();
     timerCallback();
 }
@@ -336,6 +341,7 @@ void KanalzugAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         buffer.copyFrom (1, 0, buffer, 0, 0, n);
 
     juce::AudioBuffer<float> stereo (buffer.getArrayOfWritePointers(), 2, n);
+    tunerTap.feed (stereo.getReadPointer (0), stereo.getReadPointer (1), n);
     if (dry.getNumSamples() < n)
         dry.setSize (2, n, false, false, true);
 
@@ -373,6 +379,7 @@ void KanalzugAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     float pkL = 0, pkR = 0;
     float* L = stereo.getWritePointer (0);
     float* R = stereo.getWritePointer (1);
+    tunerTap.applyMute (L, R, n);
     for (int i = 0; i < n; ++i)
     {
         const float g = smOut.getNextValue() * smSwap.getNextValue();
@@ -392,6 +399,7 @@ void KanalzugAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     juce::XmlElement root ("KlangbildKanalzugState");
     root.setAttribute ("version", 2);
+    tunerTap.save (root);
     if (auto params = apvts.copyState().createXml())
         root.addChildElement (params.release());
 
@@ -418,6 +426,7 @@ void KanalzugAudioProcessor::setStateInformation (const void* data, int sizeInBy
     auto root = getXmlFromBinary (data, sizeInBytes);
     if (root == nullptr || ! root->hasTagName ("KlangbildKanalzugState"))
         return;
+    tunerTap.load (*root);
 
     Order order = defaultOrder();
     if (auto* params = root->getChildByName (apvts.state.getType()))

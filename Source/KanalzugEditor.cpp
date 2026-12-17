@@ -49,6 +49,15 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
     addAndMakeVisible (outSlider);
     outAttachment = std::make_unique<SliderAttachment> (proc.apvts, "out", outSlider);
 
+    tunerButton.setButtonText (u8 ("STIMMGER\xc3\x84T"));
+    tunerButton.setClickingTogglesState (true);
+    tunerButton.setColour (juce::TextButton::buttonOnColourId, gold);
+    tunerButton.onClick = [this] { showTuner (tunerButton.getToggleState()); };
+    addAndMakeVisible (tunerButton);
+    tunerPanel = std::make_unique<tuner::Panel> (lnf, proc.tunerTap);
+    tunerPanel->onClose = [this] { showTuner (false); };
+    addChildComponent (*tunerPanel);
+
     addAndMakeVisible (vuLeft);
     addAndMakeVisible (vuRight);
     addAndMakeVisible (moduleHolder);
@@ -62,13 +71,22 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
 KanalzugAudioProcessorEditor::~KanalzugAudioProcessorEditor()
 {
     stopTimer();
+    tunerPanel.reset();
     typeAttachment.reset();
     moduleEditor.reset();
     setLookAndFeel (nullptr);
 }
 
+void KanalzugAudioProcessorEditor::showTuner (bool on)
+{
+    tunerButton.setToggleState (on, juce::dontSendNotification);
+    tunerPanel->setVisible (on);
+    if (on) tunerPanel->toFront (false);
+}
+
 void KanalzugAudioProcessorEditor::selectModule (int index)
 {
+    if (tunerPanel != nullptr && tunerPanel->isVisible()) showTuner (false);
     if (index == selected && moduleEditor != nullptr && shownTypes[(size_t) index] == proc.slotType (index))
         return;
     selected = index;
@@ -336,10 +354,12 @@ void KanalzugAudioProcessorEditor::resized()
     header = { 0, 0, W, 190 };
     typeLabel = { W - 24 - 320 - 86 - 200, 26, 180, 14 };
     typeBox.setBounds (W - 24 - 320 - 86 - 200, 44, 180, 30);
+    tunerButton.setBounds (W - 24 - 320 - 86 - 200 - 170, 44, 150, 30);
     layoutTiles (shownOrder);
 
     modulePresets.setBounds (16, 194, W - 32, kb::PresetBar::height);
     moduleArea = juce::Rectangle<int> (16, 194 + kb::PresetBar::height + 10, W - 32, getHeight() - 194 - kb::PresetBar::height - 10 - 14);
     renderTolex();
     layoutModuleEditor();
+    tunerPanel->setBounds (moduleArea);
 }

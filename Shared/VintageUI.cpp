@@ -99,9 +99,18 @@ void VintageLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int 
             g.drawText (t, juce::Rectangle<float> (40.0f, 16.0f).withCentre (c.getPointOnCircumference (r + 20.0f, a)), juce::Justification::centred);
         }
     }
-    // Skala 0–10, auf die Frontplatte gedruckt
+    // Eigene Rasterbeschriftung (z. B. Frequenzen), sonst Skala 0–10
     const bool noScale = slider.getProperties()["noScale"];
-    for (int i = 0; ! abScale && ! noScale && i <= 10; ++i)
+    const auto steps = juce::StringArray::fromTokens (slider.getProperties()["stepLabels"].toString(), "|", "");
+    for (int i = 0; ! abScale && ! noScale && steps.size() > 1 && i < steps.size(); ++i)
+    {
+        const float a = startAngle + (float) i / (float) (steps.size() - 1) * (endAngle - startAngle);
+        g.setColour (ink.withAlpha (0.85f));
+        g.drawLine ({ c.getPointOnCircumference (r + 3.0f, a), c.getPointOnCircumference (r + 8.0f, a) }, 1.4f);
+        g.setFont (labelFontRegular (9.5f));
+        g.drawText (steps[i], juce::Rectangle<float> (30.0f, 12.0f).withCentre (c.getPointOnCircumference (r + 16.0f, a)), juce::Justification::centred);
+    }
+    for (int i = 0; ! abScale && ! noScale && steps.size() <= 1 && i <= 10; ++i)
     {
         const float a = startAngle + (float) i / 10.0f * (endAngle - startAngle);
         g.setColour (ink.withAlpha (0.85f));

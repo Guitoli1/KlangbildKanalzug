@@ -53,6 +53,10 @@ private:
     juce::ComboBox typeBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> typeAttachment;
 
+    juce::TextButton tunerButton;
+    std::unique_ptr<tuner::Panel> tunerPanel;
+    void showTuner (bool);
+
     juce::Slider outSlider;
     std::unique_ptr<SliderAttachment> outAttachment;
     VuMeter vuLeft { lnf, "L" }, vuRight { lnf, "R" };
