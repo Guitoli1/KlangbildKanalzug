@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(KlangbildKanalzug VERSION 1.0.0)
+project(KlangbildKanalzug VERSION 1.1.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,6 +43,7 @@ juce_add_plugin(KlangbildKanalzug
     PLUGIN_CODE Kbkz
     FORMATS ${KB_FORMATS}
     PRODUCT_NAME "Klangbild Kanalzug"
+    PLUGIN_NAME "KB Kanalzug"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
@@ -109,6 +110,7 @@ juce_add_plugin(KlangbildDrive
     PLUGIN_CODE Kbdr
     FORMATS ${KB_FORMATS}
     PRODUCT_NAME "Klangbild Drive"
+    PLUGIN_NAME "KB Drive"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
