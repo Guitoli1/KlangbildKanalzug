@@ -4,6 +4,7 @@
 #include "KanalzugProcessor.h"
 #include "VintageUI.h"
 #include "PresetBar.h"
+#include "RackView.h"
 
 class KanalzugAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -22,6 +23,7 @@ private:
     {
         juce::TextButton key;
         juce::ToggleButton power;
+        TileMeter meter;                 // Leuchtleiste am unteren Rand der Kachel
         std::unique_ptr<ButtonAttachment> attachment;
     };
 
@@ -57,6 +59,15 @@ private:
     std::unique_ptr<tuner::Panel> tunerPanel;
     void showTuner (bool);
 
+    // Ansicht: RACK (alle aktiven Module als Streifen) oder EINZELN (ein Modul groß)
+    juce::TextButton rackButton, singleButton;
+    RackView rackView { proc, lnf };
+    ItemLevels levels;
+    bool rackMode = false;
+    void setRackMode (bool);
+    juce::Rectangle<int> contentArea() const { return rackMode ? rackArea : moduleArea; }
+    void updateLevels (float dt);
+
     juce::Slider outSlider;
     std::unique_ptr<SliderAttachment> outAttachment;
     VuMeter vuLeft { lnf, "L" }, vuRight { lnf, "R" };
@@ -66,7 +77,7 @@ private:
     std::unique_ptr<juce::AudioProcessorEditor> moduleEditor;
     int selected = -1;
 
-    juce::Rectangle<int> header, moduleArea, typeLabel;
+    juce::Rectangle<int> header, moduleArea, rackArea, typeLabel;
     juce::Image tolexImage;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KanalzugAudioProcessorEditor)

@@ -185,6 +185,15 @@ juce::AudioProcessor* KanalzugAudioProcessor::getItemProcessor (int item)
     return fixedFx[(size_t) item].processor.get();
 }
 
+float KanalzugAudioProcessor::itemReduction (int item)
+{
+    auto* p = getItemProcessor (item);
+    if (auto* o = dynamic_cast<OptoAudioProcessor*> (p))    return std::abs (o->grDb.load());
+    if (auto* g = dynamic_cast<GateAudioProcessor*> (p))    return std::abs (g->reductionDb.load());
+    if (auto* s = dynamic_cast<SustainAudioProcessor*> (p)) return std::abs (s->grDb.load());
+    return -1.0f;
+}
+
 void KanalzugAudioProcessor::setOrder (const Order& o)
 {
     if (! isValid (o))
@@ -372,8 +381,17 @@ void KanalzugAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
                         rp->setValueNotifyingHost (rp->convertTo0to1 (wah));
     }
 
+    auto notePeak = [&stereo, n] (std::atomic<float>& target)
+    {
+        target.store (juce::jmax (target.load (std::memory_order_relaxed), stereo.getMagnitude (0, n)), std::memory_order_relaxed);
+    };
+    notePeak (inputPeak);
     for (int item : unpack (activeOrder))
+    {
         processItem (item, stereo, n);
+        if (isItemOn (item))
+            notePeak (itemPeak[(size_t) item]);
+    }
 
     smOut.setTargetValue (juce::Decibels::decibelsToGain (pOut->load()));
     float pkL = 0, pkR = 0;

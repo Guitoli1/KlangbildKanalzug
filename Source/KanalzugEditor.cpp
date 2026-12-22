@@ -1,4 +1,5 @@
 #include "KanalzugEditor.h"
+#include "ScaledEditor.h"
 
 using namespace vintage;
 
@@ -22,6 +23,7 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
             t.key.setMouseCursor (juce::MouseCursor::DraggingHandCursor);
             t.key.setTooltip (u8 ("Klicken: bearbeiten \xc2\xb7 Ziehen: im Signalweg verschieben"));
         }
+        t.key.addAndMakeVisible (t.meter);
         addAndMakeVisible (t.key);
 
         t.power.setButtonText ("x");
@@ -58,13 +60,35 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
     tunerPanel->onClose = [this] { showTuner (false); };
     addChildComponent (*tunerPanel);
 
+    for (auto* b : { &rackButton, &singleButton })
+    {
+        b->getProperties().set ("noLamp", true);
+        b->setColour (juce::TextButton::buttonOnColourId, gold);
+        addAndMakeVisible (*b);
+    }
+    rackButton.setButtonText ("RACK");
+    rackButton.setTooltip (u8 ("Alle eingeschalteten Module untereinander zeigen"));
+    singleButton.setButtonText ("EINZELN");
+    singleButton.setTooltip (u8 ("Ein Modul gro\xc3\x9f zeigen"));
+    auto choose = [this] (bool rack)
+    {
+        setRackMode (rack);
+        proc.apvts.state.setProperty ("rack", rack, nullptr);
+        kb::ScaledEditor::sharedSettings().setValue ("kanalzugRack", rack);   // Vorgabe für neue Kanalzüge
+    };
+    rackButton.onClick   = [choose] { choose (true); };
+    singleButton.onClick = [choose] { choose (false); };
+    rackView.onOpen = [this, choose] (int item) { selected = item; choose (false); };
+    addChildComponent (rackView);
+
     addAndMakeVisible (vuLeft);
     addAndMakeVisible (vuRight);
     addAndMakeVisible (moduleHolder);
     addAndMakeVisible (modulePresets);
 
     setSize (1280, 860);
-    selectModule (juce::jlimit (0, numItems - 1, (int) proc.apvts.state.getProperty ("selected", 2)));
+    selected = juce::jlimit (0, numItems - 1, (int) proc.apvts.state.getProperty ("selected", 2));
+    setRackMode ((bool) proc.apvts.state.getProperty ("rack", kb::ScaledEditor::sharedSettings().getBoolValue ("kanalzugRack", false)));
     startTimerHz (60);
 }
 
@@ -84,10 +108,51 @@ void KanalzugAudioProcessorEditor::showTuner (bool on)
     if (on) tunerPanel->toFront (false);
 }
 
+void KanalzugAudioProcessorEditor::setRackMode (bool rack)
+{
+    if (tunerPanel->isVisible()) showTuner (false);
+    rackMode = rack;
+    rackButton.setToggleState (rack, juce::dontSendNotification);
+    singleButton.setToggleState (! rack, juce::dontSendNotification);
+    modulePresets.setVisible (! rack);
+    moduleHolder.setVisible (! rack);
+    rackView.setVisible (rack);
+    tunerPanel->setBounds (contentArea());
+    if (rack)
+    {
+        moduleEditor.reset();
+        typeAttachment.reset();
+        typeBox.setVisible (false);
+        for (auto& t : tiles)
+            t.key.setToggleState (false, juce::dontSendNotification);
+        rackView.clearReveal();
+        rackView.sync();
+        repaint();
+    }
+    else
+        selectModule (selected);
+}
+
+void KanalzugAudioProcessorEditor::updateLevels (float dt)
+{
+    // schneller Anstieg, 26 dB pro Sekunde Rücklauf
+    auto follow = [dt] (float& shown, float peak)
+    {
+        shown = juce::jmax (juce::Decibels::gainToDecibels (peak, -100.0f), shown - 26.0f * dt);
+    };
+    follow (levels.inputDb, proc.inputPeak.exchange (0.0f));
+    for (int i = 0; i < numItems; ++i)
+    {
+        follow (levels.outDb[(size_t) i], proc.itemPeak[(size_t) i].exchange (0.0f));
+        levels.reduction[(size_t) i] = proc.itemReduction (i);
+        tiles[(size_t) i].meter.set (levels.outDb[(size_t) i], levels.reduction[(size_t) i], proc.isItemOn (i));
+    }
+}
+
 void KanalzugAudioProcessorEditor::selectModule (int index)
 {
     if (tunerPanel != nullptr && tunerPanel->isVisible()) showTuner (false);
-    if (index == selected && moduleEditor != nullptr && shownTypes[(size_t) index] == proc.slotType (index))
+    if (index == selected && ! rackMode && moduleEditor != nullptr && shownTypes[(size_t) index] == proc.slotType (index))
         return;
     selected = index;
     shownTypes[(size_t) index] = proc.slotType (index);
@@ -96,15 +161,18 @@ void KanalzugAudioProcessorEditor::selectModule (int index)
         tiles[(size_t) i].key.setToggleState (i == index, juce::dontSendNotification);
 
     moduleEditor.reset();
-    auto* module = proc.getItemProcessor (index);
-    moduleEditor.reset (module->createEditorIfNeeded());
+    if (rackMode)
+        rackView.reveal (index);
+    else
     {
+        auto* module = proc.getItemProcessor (index);
+        moduleEditor.reset (module->createEditorIfNeeded());
         const auto t = proc.itemTitle (index);
         modulePresets.setTarget (module, kb::PresetBar::deviceFromTitle (t));
         modulePresets.setTitleText ("MODUL " + t);
+        if (moduleEditor != nullptr)
+            moduleHolder.addAndMakeVisible (*moduleEditor);
     }
-    if (moduleEditor != nullptr)
-        moduleHolder.addAndMakeVisible (*moduleEditor);
 
     // Pedaltyp nur bei den Steckplätzen wählbar
     typeAttachment.reset();
@@ -146,13 +214,19 @@ void KanalzugAudioProcessorEditor::timerCallback()
         if (proc.slotType (i) != shownTypes[(size_t) i])
         {
             tiles[(size_t) i].key.setButtonText (proc.itemTitle (i));
-            if (i == selected)
+            if (i == selected && ! rackMode)
                 selectModule (i);
             else
                 shownTypes[(size_t) i] = proc.slotType (i);
         }
 
     constexpr float dt = 1.0f / 60.0f;
+    updateLevels (dt);
+    if (rackMode)
+    {
+        rackView.sync();
+        rackView.update (levels);
+    }
     vuLeft.update (proc.vuL.load(), proc.meterL.exchange (0.0f), dt);
     vuRight.update (proc.vuR.load(), proc.meterR.exchange (0.0f), dt);
 
@@ -183,6 +257,7 @@ void KanalzugAudioProcessorEditor::layoutTiles (const Order& order, int skipItem
         auto& t = tiles[(size_t) item];
         const auto b = tileBounds (pos);
         t.key.setBounds (b);
+        t.meter.setBounds (7, b.getHeight() - 11, b.getWidth() - 14, 9);
         t.power.setBounds (b.getCentreX() - 46, 152, 92, 32);
     }
 }
@@ -289,7 +364,8 @@ void KanalzugAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("KANALZUG", juce::Rectangle<float> (logoArea.getX() + sw + 12.0f, 24.0f, 220.0f, 32.0f), juce::Justification::centredLeft);
     g.setColour (logo.withAlpha (0.45f));
     g.setFont (lnf.labelFontRegular (12.0f));
-    g.drawText (u8 ("Klicken: bearbeiten \xc2\xb7 Ziehen: im Signalweg verschieben \xc2\xb7 Schalter darunter: an/aus"),
+    g.drawText (rackMode ? u8 ("Name im Streifen anklicken: Modul gro\xc3\x9f \xc3\xb6" "ffnen \xc2\xb7 Kachel ziehen: verschieben")
+                         : u8 ("Klicken: bearbeiten \xc2\xb7 Ziehen: im Signalweg verschieben \xc2\xb7 Schalter darunter: an/aus"),
                 juce::Rectangle<float> (34.0f, 62.0f, 600.0f, 16.0f), juce::Justification::centredLeft);
 
     // Pfeile im Signalweg
@@ -335,13 +411,14 @@ void KanalzugAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("AUSGANG", ob.withY (ob.getBottom() - 4.0f).withHeight (14.0f).expanded (10.0f, 0.0f), juce::Justification::centred);
 
     // Rahmen um den Modulbereich
-    const auto ma = moduleArea.toFloat().expanded (6.0f);
+    const auto area = contentArea();
+    const auto ma = area.toFloat().expanded (6.0f);
     g.setColour (juce::Colours::black.withAlpha (0.5f));
     g.fillRoundedRectangle (ma.translated (0, 2.0f), 10.0f);
     g.setGradientFill (juce::ColourGradient (gold.brighter (0.2f), 0, ma.getY(), gold.darker (0.7f), 0, ma.getBottom(), false));
     g.drawRoundedRectangle (ma, 10.0f, 2.0f);
     g.setColour (juce::Colour (0xff0f0c0a));
-    g.fillRoundedRectangle (moduleArea.toFloat(), 6.0f);
+    g.fillRoundedRectangle (area.toFloat(), 6.0f);
 }
 
 void KanalzugAudioProcessorEditor::resized()
@@ -355,11 +432,15 @@ void KanalzugAudioProcessorEditor::resized()
     typeLabel = { W - 24 - 320 - 86 - 200, 26, 180, 14 };
     typeBox.setBounds (W - 24 - 320 - 86 - 200, 44, 180, 30);
     tunerButton.setBounds (W - 24 - 320 - 86 - 200 - 170, 44, 150, 30);
+    rackButton.setBounds (318, 44, 68, 30);
+    singleButton.setBounds (388, 44, 76, 30);
     layoutTiles (shownOrder);
 
     modulePresets.setBounds (16, 194, W - 32, kb::PresetBar::height);
     moduleArea = juce::Rectangle<int> (16, 194 + kb::PresetBar::height + 10, W - 32, getHeight() - 194 - kb::PresetBar::height - 10 - 14);
+    rackArea = { 16, 200, W - 32, getHeight() - 200 - 14 };   // im Rack entfällt die Preset-Zeile des Moduls
+    rackView.setBounds (rackArea);
     renderTolex();
     layoutModuleEditor();
-    tunerPanel->setBounds (moduleArea);
+    tunerPanel->setBounds (contentArea());
 }

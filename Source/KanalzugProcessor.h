@@ -60,6 +60,10 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<float> vuL { 0 }, vuR { 0 }, meterL { 0 }, meterR { 0 };
+    // Für die Anzeigen in Kacheln und Rack: Spitzenpegel hinter jedem Modul (Oberfläche holt sie mit exchange ab)
+    std::array<std::atomic<float>, numItems> itemPeak {};
+    std::atomic<float> inputPeak { 0 };
+    float itemReduction (int item);          // aktuelle Pegelreduktion in dB (positiv), -1 = Modul hat keine; nur Message-Thread
     tuner::Tap tunerTap;                     // eingebautes Stimmgerät (misst den Eingang)
 
 private:

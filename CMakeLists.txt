@@ -56,6 +56,7 @@ juce_add_plugin(KlangbildKanalzug
 target_sources(KlangbildKanalzug PRIVATE
     Source/KanalzugProcessor.cpp
     Source/KanalzugEditor.cpp
+    Source/RackView.cpp
     Shared/VintageUI.cpp
     Modules/Kal/PluginProcessor.cpp    Modules/Kal/PluginEditor.cpp
     Modules/Drive/PluginProcessor.cpp  Modules/Drive/PluginEditor.cpp

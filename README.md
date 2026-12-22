@@ -31,6 +31,13 @@ wird mit dem Song bzw. Preset gespeichert.
 - Oben auf ein Modul klicken → darunter erscheint seine vollständige Oberfläche (wie im Einzel-Plugin).
 - **Pedaltyp:** Steckplatz anklicken, oben rechts unter **PEDALTYP** das Pedal wählen. Jeder Steckplatz merkt
   sich die Einstellungen aller schon benutzten Pedale – beim Zurückwechseln ist alles wieder da.
+- **Ansicht RACK / EINZELN:** *RACK* zeigt alle eingeschalteten Module gleichzeitig als flache Streifen in Signal-Reihenfolge –
+  mit den wichtigsten Reglern, Programm-Menü und Pegelanzeige (EIN, AUS, Pegelreduktion). Bis zu acht passen ohne Scrollen.
+  Klick auf den Namen im Streifen öffnet das Modul groß; *EINZELN* ist die Ansicht mit einem Modul.
+- **Leuchtleisten in den Kacheln:** grün = Pegel hinter dem Modul, blau = Pegelreduktion (Gate, Sustain, Opto).
+
+  ![Rack-Ansicht](docs/rack.png)
+
 - **Stimmgerät:** Knopf **STIMMGERÄT** oben – das Zeigerinstrument legt sich über den Modulbereich und misst den
   Eingang vor allen Modulen. Schalter *STUMM/DURCH* bestimmt, ob beim Stimmen etwas zu hören ist; Kammerton 430 – 450 Hz.
 
