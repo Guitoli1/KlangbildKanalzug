@@ -1,47 +1,13 @@
 #include "RackView.h"
 
-#include "../Modules/Duo/PluginProcessor.h"
-#include "../Modules/Box/PluginProcessor.h"
-#include "../Modules/EQ/PluginProcessor.h"
-
 using namespace vintage;
-using KP = KanalzugAudioProcessor;
 
+namespace kb
+{
 namespace
 {
 juce::String u8 (const char* s) { return juce::String (juce::CharPointer_UTF8 (s)); }
 const juce::Colour reductionBlue { 0xff7db8e8 };
-
-struct Control { const char* id; const char* label; const char* on = "AN"; const char* off = "AUS"; };
-
-// Die wichtigsten Bedienelemente je Modul – Art (Drehregler, Schalter, Menü) ergibt sich aus dem Parameter
-const std::vector<Control>& controlsFor (int item, int slotType)
-{
-    static const std::vector<Control> fixed[KP::numFixed] = {
-        /* kal   */ { { "mode", "MODUS" }, { "iface", "MAX. EINGANG" }, { "ref", "REFERENZ" }, { "target", "ZIEL-SPITZE" }, { "trim", "FEINABGLEICH" } },
-        /* drive */ { { "mode", "CHARAKTER" }, { "drive", "DRIVE" }, { "tone", "TON" }, { "level", "PEGEL" } },
-        /* duo   */ { { "in", "EINGANG" }, { "gate", "NOISE GATE" }, { "level_a", "PEGEL A" }, { "blend", "A / B" }, { "level_b", "PEGEL B" }, { "out", "AUSGANG" } },
-        /* box   */ { { "level_a", "PEGEL A" }, { "blend", "A / B" }, { "level_b", "PEGEL B" }, { "lowcut", "LOW CUT" }, { "highcut", "HIGH CUT" }, { "out", "AUSGANG" } },
-        /* opto  */ { { "pr", "PEAK REDUCTION" }, { "gain", "GAIN" }, { "emphasis", "EMPHASIS" }, { "mix", "MIX" }, { "limit", "ARBEITSWEISE", "LIMIT", "COMPRESS" }, { "tube", "R\xc3\x96HRE" } },
-        /* eq    */ { { "b2_gain", "" }, { "b3_gain", "" }, { "b4_gain", "" }, { "b5_gain", "" }, { "b6_gain", "" }, { "b7_gain", "" }, { "output", "AUSGANG" } },
-        /* raum  */ { { "d_on", "DOUBLER" }, { "d_mix", "MIX" }, { "e_on", "ECHO" }, { "e_time", "ZEIT" }, { "e_fb", "FEEDBACK" }, { "e_mix", "MIX" },
-                      { "s_on", "FEDERHALL" }, { "s_decay", "L\xc3\x84NGE" }, { "s_mix", "MIX" } },
-        /* gate  */ { { "thr", "SCHWELLE" }, { "range", "TIEFE" }, { "hold", "HALTEN" }, { "release", "RELEASE" } },
-    };
-    static const std::vector<Control> slot[KP::numSlotTypes] = {
-        /* wah     */ { { "mode", "MODUS" }, { "type", "TYP" }, { "pedal", "PEDAL" }, { "resonance", "RESONANZ" }, { "intensity", "INTENSIT\xc3\x84T" }, { "tempo", "TEMPO" }, { "out", "AUSGANG" } },
-        /* fuzz    */ { { "type", "TYP" }, { "fuzz", "FUZZ" }, { "volume", "LAUTST\xc3\x84RKE" }, { "bias", "BIAS" }, { "tone", "TON" }, { "boost", "BOOST" }, { "fuzzOn", "FUZZ" }, { "boostOn", "BOOSTER" } },
-        /* sustain */ { { "mode", "CHARAKTER" }, { "sustain", "SUSTAIN" }, { "level", "PEGEL" }, { "attack", "ATTACK" }, { "release", "RELEASE" }, { "tone", "H\xc3\x96HEN" }, { "blend", "BLEND" } },
-        /* chorus  */ { { "mode", "MODUS" }, { "speed", "TEMPO" }, { "depth", "TIEFE" }, { "feedback", "R\xc3\x9c" "CKKOPPL." }, { "mix", "MIX" }, { "out", "AUSGANG" }, { "sync", "TEMPO", "TAKT", "FREI" }, { "division", "NOTENWERT" } },
-        /* vibe    */ { { "mode", "MODUS" }, { "speed", "TEMPO" }, { "depth", "TIEFE" }, { "shape", "FORM" }, { "out", "AUSGANG" }, { "sync", "TEMPO", "TAKT", "FREI" }, { "division", "NOTENWERT" } },
-        /* leslie  */ { { "speed", "GESCHWINDIGKEIT" }, { "drive", "R\xc3\x96HRE" }, { "accel", "HOCHLAUFEN" }, { "balance", "HORN/TROMMEL" }, { "width", "BREITE" }, { "mix", "MISCHUNG" } },
-        /* phaser  */ { { "stages", "STUFEN" }, { "speed", "TEMPO" }, { "depth", "TIEFE" }, { "manual", "MITTE" }, { "feedback", "RESONANZ" }, { "mix", "MIX" }, { "sync", "TEMPO", "TAKT", "FREI" }, { "division", "NOTENWERT" } },
-        /* analog  */ { { "time", "ZEIT" }, { "feedback", "WIEDERHOL." }, { "tone", "TON" }, { "mod", "MODULATION" }, { "mix", "MIX" }, { "sync", "ZEIT", "TAKT", "FREI" }, { "division", "NOTENWERT" } },
-        /* oktave  */ { { "down2", "2 OKT. TIEF" }, { "down1", "OKTAVE TIEF" }, { "dry", "DIREKT" }, { "fifth", "QUINTE/QUARTE" }, { "up1", "OKTAVE HOCH" }, { "tone", "TON" },
-                        { "analog", "MODUS", "ANALOG", "POLY" }, { "fourth", "INTERVALL", "QUARTE", "QUINTE" } },
-    };
-    return KP::isSlot (item) ? slot[(size_t) juce::jlimit (0, KP::numSlotTypes - 1, slotType)] : fixed[(size_t) item];
-}
 
 juce::RangedAudioParameter* findParam (juce::AudioProcessor& p, const juce::String& id)
 {
@@ -51,11 +17,29 @@ juce::RangedAudioParameter* findParam (juce::AudioProcessor& p, const juce::Stri
                 return r;
     return nullptr;
 }
-bool isOn (const juce::RangedAudioParameter* p) { return p != nullptr && p->getValue() > 0.5f; }
 
 juce::Colour levelColour (float frac) { return frac > 0.95f ? lampRed : (frac > 0.8f ? lampAmber : lampGreen); }
 float levelFraction (float db) { return juce::jlimit (0.0f, 1.0f, (db + 54.0f) / 54.0f); }
 constexpr float reductionRange = 18.0f;
+}
+
+RackTheme RackTheme::cream() { return { vintage::cream.brighter (0.06f), creamDark, ink, gold.darker (0.5f), false }; }
+RackTheme RackTheme::lacquer (juce::Colour base) { return { base.brighter (0.14f), base.darker (0.16f), juce::Colour (0xfff2eee4), juce::Colours::black.withAlpha (0.7f), true }; }
+
+void RackLevels::update (RackModel& m, std::atomic<float>& inputPeak, std::atomic<float>* itemPeaks, float dt)
+{
+    // schneller Anstieg, 26 dB pro Sekunde Rücklauf
+    auto follow = [dt] (float& shown, float peak)
+    {
+        shown = juce::jmax (juce::Decibels::gainToDecibels (peak, -100.0f), shown - 26.0f * dt);
+    };
+    follow (inputDb, inputPeak.exchange (0.0f));
+    for (int i = 0; i < (int) outDb.size(); ++i)
+    {
+        follow (outDb[(size_t) i], itemPeaks[i].exchange (0.0f));
+        const auto r = m.reductions (i);
+        reduction[(size_t) i] = r.empty() ? -1.0f : *std::max_element (r.begin(), r.end());
+    }
 }
 
 //==============================================================================
@@ -98,10 +82,10 @@ void TileMeter::paint (juce::Graphics& g)
 class RackView::Strip : public juce::Component
 {
 public:
-    Strip (KP& p, VintageLookAndFeel& l, int itemIndex, std::function<void (int)> open)
-        : proc (p), lnf (l), item (itemIndex), type (p.slotType (itemIndex)), module (*p.getItemProcessor (itemIndex))
+    Strip (RackModel& m, VintageLookAndFeel& l, const RackTheme& t, int itemIndex, std::function<void (int)> open)
+        : model (m), lnf (l), theme (t), item (itemIndex), type (m.variant (itemIndex)), module (m.module (itemIndex))
     {
-        nameKey.setButtonText (proc.itemTitle (item));
+        nameKey.setButtonText (model.title (item));
         nameKey.getProperties().set ("noLamp", true);
         nameKey.setColour (juce::TextButton::buttonOnColourId, gold);
         nameKey.setTooltip (u8 ("Modul gro\xc3\x9f \xc3\xb6" "ffnen"));
@@ -112,7 +96,7 @@ public:
         power.getProperties().set ("lamp", (int) lampRed.getARGB());
         power.setColour (juce::ToggleButton::textColourId, logo);
         addAndMakeVisible (power);
-        if (auto* onParam = proc.apvts.getParameter (KP::onParamID (item)))
+        if (auto* onParam = model.onParam (item))
             powerAttachment = std::make_unique<juce::ButtonParameterAttachment> (*onParam, power);
 
         if (module.getNumPrograms() > 1)
@@ -125,11 +109,11 @@ public:
             addAndMakeVisible (programs);
         }
 
-        for (const auto& c : controlsFor (item, type))
+        for (const auto& c : model.controls (item))
             addControl (c);
-        syncParam  = findParam (module, item == KP::raum ? "e_sync" : "sync");
-        innerOn    = findParam (module, "on");
-        eq         = dynamic_cast<KlangbildAudioProcessor*> (&module);
+        innerOn = findParam (module, "on");
+        curve = model.hasCurve (item);
+        readouts = model.readouts (item);
         refreshTexts();
         refreshStates (true);
     }
@@ -140,17 +124,24 @@ public:
     void setHighlighted (bool b) { if (b != highlighted) { highlighted = b; repaint(); } }
     void setWheelEnabled (bool b) { for (auto& c : controls) if (c->slider != nullptr) c->slider->setScrollWheelEnabled (b); }
 
-    void update (float inDb, float outDb, float reductionDb)
+    void update (float inDb, float outDb, bool active)
     {
+        auto red = model.reductions (item);
+        for (auto& r : red) r = active ? juce::jlimit (0.0f, reductionRange, r) : 0.0f;
         const int w = juce::jmax (1, meterBar (0).getWidth());
-        const std::array<int, 3> now { juce::roundToInt (levelFraction (inDb) * (float) w), juce::roundToInt (levelFraction (outDb) * (float) w),
-                                       reductionDb < 0.0f ? -1 : juce::roundToInt (juce::jmin (reductionRange, reductionDb) * 10.0f) };
+        std::vector<int> now { juce::roundToInt (levelFraction (inDb) * (float) w), juce::roundToInt (levelFraction (outDb) * (float) w) };
+        for (auto r : red) now.push_back (juce::roundToInt (r * 10.0f));
         if (now != meterState)
         {
-            meterState = now;
+            meterState = std::move (now);
             repaint (meterArea);
         }
         refreshStates (false);
+        if (! readouts.empty() && slowTick % 3 == 0)
+        {
+            auto r = model.readouts (item);
+            if (r != readouts) { readouts = std::move (r); repaint (displayArea); }
+        }
         if (++slowTick >= 15) { slowTick = 0; refreshTexts(); }
     }
 
@@ -167,13 +158,14 @@ public:
 
         // Bedienelemente gleichmäßig zwischen Namensschild und Anzeige verteilen
         juce::Rectangle<int> mid (plateW + 10, 0, meterArea.getX() - plateW - 20, H);
-        if (eq != nullptr)
-        {
-            curveArea = mid.removeFromLeft (230).reduced (6, 9);
-            mid.removeFromLeft (4);
-        }
         int need = 0;
         for (auto& c : controls) need += c->width();
+        if (curve || ! readouts.empty())
+        {
+            const int wish = curve ? 230 : (int) readouts.size() * 92;
+            displayArea = mid.removeFromLeft (juce::jlimit (juce::jmin (140, wish), wish, mid.getWidth() - juce::roundToInt (0.9f * (float) need))).reduced (6, 9);
+            mid.removeFromLeft (4);
+        }
         const float stretch = juce::jlimit (0.8f, 1.12f, (float) mid.getWidth() / (float) juce::jmax (1, need));
         float x = (float) mid.getX();
         const int labelY = low ? 4 : 8, labelH = 13;
@@ -185,7 +177,7 @@ public:
             const int top = labelY + labelH;
             if (c->slider != nullptr)
             {
-                c->slider->setBounds (cell.withTop (top - 2).withBottom (H - (low ? 3 : 6)));
+                c->slider->setBounds (cell.withTop (top - 2).withBottom (H - (low ? 3 : 6)).withSizeKeepingCentre (juce::jmin (84, cell.getWidth()), H - (low ? 3 : 6) - top + 2));   // einheitliche Knopfgröße
                 c->value = c->slider->getBounds().removeFromBottom (16);
             }
             else if (c->box != nullptr)
@@ -216,18 +208,30 @@ public:
         for (auto& c : controls)
         {
             const float a = c->dimmed ? 0.45f : 1.0f;
-            g.setColour (ink.withAlpha (a));
+            g.setColour (theme.text.withAlpha (a));
             g.setFont (lnf.labelFont (10.5f, 0.08f));
             g.drawFittedText (c->labelText, c->label, juce::Justification::centred, 1, 0.75f);
             if (c->slider != nullptr)
             {
+                if (theme.dark)      // dunkler Lack: feine Skala rund um den Knopf, damit er sich abhebt
+                {
+                    auto k = c->slider->getBounds().toFloat().withTrimmedBottom (16.0f);
+                    const float r = juce::jmin (k.getWidth(), k.getHeight()) * 0.5f - 6.0f;
+                    g.setColour (theme.text.withAlpha (0.7f * a));
+                    for (int t = 0; t <= 10; ++t)
+                    {
+                        const float an = juce::MathConstants<float>::pi * (1.2f + 0.16f * (float) t);
+                        g.drawLine ({ k.getCentre().getPointOnCircumference (r + 2.0f, an), k.getCentre().getPointOnCircumference (r + (t % 5 == 0 ? 6.0f : 4.5f), an) }, 1.1f);
+                    }
+                }
                 g.setFont (lnf.labelFontRegular (12.0f));
-                g.setColour (ink.withAlpha (0.8f * a));
-                g.drawFittedText (c->dimmed && syncOn ? juce::String ("IM TAKT") : c->slider->getTextFromValue (c->slider->getValue()),
-                                  c->value, juce::Justification::centred, 1, 0.8f);
+                g.setColour (theme.text.withAlpha (0.8f * a));
+                const auto instead = c->dimmed ? model.dimmedText (item, c->id) : juce::String();
+                g.drawFittedText (instead.isNotEmpty() ? instead : c->slider->getTextFromValue (c->slider->getValue()), c->value, juce::Justification::centred, 1, 0.8f);
             }
         }
-        if (eq != nullptr) paintCurve (g);
+        if (curve) paintCurve (g);
+        else if (! readouts.empty()) paintReadouts (g);
         paintMeters (g);
 
         if (highlighted)
@@ -240,7 +244,7 @@ public:
 private:
     struct Ctl
     {
-        juce::String id, labelText;
+        juce::String id, labelText, baseLabel;
         juce::RangedAudioParameter* param = nullptr;
         std::unique_ptr<juce::Slider> slider;
         std::unique_ptr<juce::ComboBox> box;
@@ -250,17 +254,20 @@ private:
         std::unique_ptr<juce::ButtonParameterAttachment> ba;
         juce::Rectangle<int> label, value;
         bool dimmed = false;
-        int width() const { return slider != nullptr ? 88 : (box != nullptr ? 118 : 104); }
+        int wide = 0;
+        juce::Component* component() const { return slider != nullptr ? (juce::Component*) slider.get() : (box != nullptr ? (juce::Component*) box.get() : toggle.get()); }
+        int width() const { return wide > 0 ? wide : (slider != nullptr ? 88 : (box != nullptr ? 118 : 104)); }
     };
 
-    void addControl (const Control& d)
+    void addControl (const RackControl& d)
     {
         auto* p = findParam (module, d.id);
         jassert (p != nullptr);
         if (p == nullptr) return;
         auto c = std::make_unique<Ctl>();
         c->id = d.id;
-        c->labelText = u8 (d.label);
+        c->baseLabel = c->labelText = u8 (d.label);
+        c->wide = d.width;
         c->param = p;
         if (dynamic_cast<juce::AudioParameterBool*> (p) != nullptr)
         {
@@ -268,6 +275,7 @@ private:
             c->toggle->getProperties().set ("onText", d.on);
             c->toggle->getProperties().set ("offText", d.off);
             c->toggle->getProperties().set ("lamp", (int) lampAmber.getARGB());
+            c->toggle->setColour (juce::ToggleButton::textColourId, theme.text);
             c->ba = std::make_unique<juce::ButtonParameterAttachment> (*p, *c->toggle);
             addAndMakeVisible (*c->toggle);
         }
@@ -293,69 +301,40 @@ private:
         controls.push_back (std::move (c));
     }
 
-    static juce::String shortHz (float f) { return f < 1000.0f ? juce::String (juce::roundToInt (f)) + " HZ" : juce::String (f / 1000.0f, f < 9950.0f ? 1 : 0).replaceCharacter ('.', ',') + " KHZ"; }
-
     // Was sich ohne eigenes Ereignis ändert: Programmwahl, geladene Dateien
     void refreshTexts()
     {
         if (programs.isVisible() && programs.getSelectedId() != module.getCurrentProgram() + 1 && ! programs.isPopupActive())
             programs.setSelectedId (module.getCurrentProgram() + 1, juce::dontSendNotification);
 
-        std::array<juce::String, 2> n;
-        auto fill = [&n] (auto& m)
-        {
-            for (int i = 0; i < 2; ++i)
-            {
-                const auto info = m.getSlotInfo (i);
-                n[(size_t) i] = juce::String (i == 0 ? "A  " : "B  ") + (info.loaded ? info.name : u8 ("\xe2\x80\x93"));
-            }
-        };
-        if (auto* d = dynamic_cast<DuoAudioProcessor*> (&module)) fill (*d);
-        if (auto* b = dynamic_cast<BoxAudioProcessor*> (&module)) fill (*b);
+        auto n = model.info (item);
         if (n != names) { names = n; repaint (lowerLeft.expanded (2)); }
     }
 
+    // Regler, die gerade nicht wirken (Tempo im Takt, Band aus …), abblenden; Kurve neu zeichnen, wenn nötig
     void refreshStates (bool force)
     {
-        // Tempo im Songtakt: der freie Regler wirkt dann nicht (und umgekehrt der Notenwert)
-        const bool s = syncParam != nullptr && syncParam->getValue() > 0.001f;
-        const bool off = innerOn != nullptr && ! isOn (innerOn);
-        if (force || s != syncOn || off != innerOff)
-        {
-            syncOn = s; innerOff = off;
-            for (auto& c : controls)
-            {
-                if (syncParam != nullptr && (c->id == "speed" || c->id == "time" || c->id == "e_time")) c->dimmed = s;
-                if (c->id == "division") c->dimmed = ! s;
-                if (auto* comp = c->slider != nullptr ? (juce::Component*) c->slider.get() : (juce::Component*) c->box.get())
-                    comp->setAlpha (c->dimmed ? 0.45f : 1.0f);
-            }
-            repaint();
-        }
-
-        if (eq == nullptr) return;
-        double sum = eq->currentSampleRate.load();
-        for (int b = 0; b < eq::numBands; ++b)
-        {
-            const auto bs = eq->getBandSettings (b);
-            sum = sum * 1.0009 + bs.freq + 31.0 * bs.gain + 7.0 * bs.q + (bs.on ? 113.0 : 0.0) + 17.0 * bs.slope;
-        }
-        if (! force && juce::exactlyEqual (sum, eqHash)) return;
-        eqHash = sum;
+        bool changed = force;
         for (auto& c : controls)
-            if (c->id.endsWith ("_gain"))
-            {
-                const auto bs = eq->getBandSettings (c->id.substring (1, 2).getIntValue() - 1);
-                c->labelText = shortHz (bs.freq);
-                c->dimmed = ! bs.on;
-                c->slider->setAlpha (bs.on ? 1.0f : 0.45f);
-            }
-        repaint();
+        {
+            auto label = c->baseLabel;
+            const bool active = model.controlState (item, c->id, label);
+            if (! force && active != c->dimmed && label == c->labelText) continue;
+            c->dimmed = ! active;
+            c->labelText = label;
+            if (auto* comp = c->component())
+                comp->setAlpha (active ? 1.0f : 0.45f);
+            changed = true;
+        }
+        const bool off = innerOn != nullptr && innerOn->getValue() < 0.5f;
+        const double h = curve ? model.stateHash (item) : 0.0;
+        if (off != innerOff || ! juce::exactlyEqual (h, hash)) { innerOff = off; hash = h; changed = true; }
+        if (changed) repaint();
     }
 
     void paintCurve (juce::Graphics& g)
     {
-        const auto r = curveArea.toFloat();
+        const auto r = displayArea.toFloat();
         g.setColour (juce::Colour (0xff17130f));
         g.fillRoundedRectangle (r, 4.0f);
         const auto p = r.reduced (4.0f, 5.0f);
@@ -365,27 +344,41 @@ private:
         g.setColour (logo.withAlpha (0.25f));
         g.drawHorizontalLine ((int) p.getCentreY(), p.getX(), p.getRight());
 
-        const double sr = eq->currentSampleRate.load();
-        std::array<eq::BandCoeffs, eq::numBands> bc;
-        std::array<bool, eq::numBands> on {};
-        for (int b = 0; b < eq::numBands; ++b)
-        {
-            const auto s = eq->getBandSettings (b);
-            on[(size_t) b] = s.on;
-            bc[(size_t) b] = eq::makeBand (eq::typeForBand (b), sr, s.freq, s.gain, s.q, s.slope);
-        }
-        juce::Path path;
+        std::vector<double> freqs;
         for (float x = 0.0f; x <= p.getWidth(); x += 2.0f)
+            freqs.push_back (20.0 * std::pow (1000.0, (double) (x / p.getWidth())));
+        std::vector<std::vector<float>> lines;
+        model.curves (item, freqs, lines);
+        for (size_t k = lines.size(); k-- > 0;)
         {
-            const double f = 20.0 * std::pow (1000.0, (double) (x / p.getWidth()));
-            double db = 0.0;
-            for (int b = 0; b < eq::numBands; ++b)
-                if (on[(size_t) b]) db += f < sr * 0.5 ? eq::magnitudeDb (bc[(size_t) b], f, sr) : -120.0;
-            const float y = p.getCentreY() - (float) juce::jlimit (-18.0, 18.0, db) / 18.0f * p.getHeight() * 0.5f;
-            if (juce::exactlyEqual (x, 0.0f)) path.startNewSubPath (p.getX(), y); else path.lineTo (p.getX() + x, y);
+            juce::Path path;
+            for (size_t i = 0; i < freqs.size() && i < lines[k].size(); ++i)
+            {
+                const float y = p.getCentreY() - juce::jlimit (-18.0f, 18.0f, lines[k][i]) / 18.0f * p.getHeight() * 0.5f;
+                const float x = p.getX() + 2.0f * (float) i;
+                if (i == 0) path.startNewSubPath (x, y); else path.lineTo (x, y);
+            }
+            g.setColour (k == 0 ? lampAmber : reductionBlue.withAlpha (0.8f));
+            g.strokePath (path, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved));
         }
-        g.setColour (lampAmber);
-        g.strokePath (path, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved));
+    }
+
+    void paintReadouts (juce::Graphics& g)
+    {
+        const auto r = displayArea.toFloat();
+        g.setColour (juce::Colour (0xff17130f));
+        g.fillRoundedRectangle (r, 4.0f);
+        const float w = r.getWidth() / (float) readouts.size();
+        for (size_t i = 0; i < readouts.size(); ++i)
+        {
+            const auto cell = juce::Rectangle<float> (r.getX() + w * (float) i, r.getY(), w, r.getHeight()).reduced (4.0f, 5.0f);
+            g.setColour (logo.withAlpha (0.6f));
+            g.setFont (lnf.labelFont (9.5f, 0.08f));
+            g.drawFittedText (readouts[i].first, cell.withHeight (13.0f).toNearestInt(), juce::Justification::centred, 1, 0.75f);
+            g.setColour (lampAmber);
+            g.setFont (lnf.labelFont (21.0f, 0.02f));
+            g.drawFittedText (readouts[i].second, cell.withTrimmedTop (13.0f).toNearestInt(), juce::Justification::centred, 1, 0.7f);
+        }
     }
 
     juce::Rectangle<int> meterBar (int row) const
@@ -394,30 +387,53 @@ private:
         return { meterArea.getX() + 34, meterArea.getY() + 6 + row * rh + (rh - 9) / 2, meterArea.getWidth() - 34 - 42, 9 };
     }
 
+    static void leds (juce::Graphics& g, juce::Rectangle<float> b, float px, bool red)
+    {
+        for (float x = 0.0f; x < b.getWidth() - 1.0f; x += 4.0f)
+        {
+            const auto col = red ? reductionBlue : levelColour (x / b.getWidth());
+            g.setColour (x + 1.0f < px ? col : col.withAlpha (0.13f));
+            g.fillRect (b.getX() + x + 0.5f, b.getY(), 3.0f, b.getHeight());
+        }
+    }
+
     void paintMeters (juce::Graphics& g)
     {
         const char* rows[] = { "EIN", "AUS", "RED." };
         g.setFont (lnf.labelFont (10.0f, 0.06f));
         for (int k = 0; k < 3; ++k)
         {
-            if (k == 2 && meterState[2] < 0) break;
+            const int numRed = (int) meterState.size() - 2;
+            if (k == 2 && numRed < 1) break;
             const auto b = meterBar (k).toFloat();
             g.setColour (logo.withAlpha (0.65f));
             g.drawText (rows[k], b.withX ((float) meterArea.getX() + 8.0f).withWidth (28.0f).expanded (0.0f, 3.0f), juce::Justification::centredLeft);
             g.setColour (juce::Colours::black);
-            g.fillRect (b);
-            const float px = k < 2 ? (float) meterState[(size_t) k] : (float) meterState[2] / (reductionRange * 10.0f) * b.getWidth();
-            for (float x = 0.0f; x < b.getWidth() - 1.0f; x += 4.0f)   // Leuchtpunkte
+            g.fillRect (b.expanded (0.0f, k == 2 && numRed > 1 ? 2.0f : 0.0f));
+
+            juce::String text;
+            if (k < 2)
             {
-                const bool lit = x + 1.0f < px;
-                const auto col = k < 2 ? levelColour (x / b.getWidth()) : reductionBlue;
-                g.setColour (lit ? col : col.withAlpha (0.13f));
-                g.fillRect (b.getX() + x + 0.5f, b.getY() + 1.5f, 3.0f, b.getHeight() - 3.0f);
+                const float px = (float) meterState[(size_t) k];
+                leds (g, b.reduced (0.0f, 1.5f), px, false);
+                const int db = juce::roundToInt (px / b.getWidth() * 54.0f - 54.0f);
+                text = px < 1.0f ? u8 ("\xe2\x80\x93") : (db < 0 ? u8 ("\xe2\x88\x92") : juce::String()) + juce::String (std::abs (db));
+            }
+            else
+            {
+                // mehrere Bänder (Trio) als schmale Leisten übereinander: Höhen oben, Tiefen unten
+                const auto all = numRed > 1 ? b.expanded (0.0f, 1.0f) : b.reduced (0.0f, 1.5f);
+                const float h = all.getHeight() / (float) numRed;
+                int mx = 0;
+                for (int r = 0; r < numRed; ++r)
+                {
+                    const int v = meterState[(size_t) (2 + r)];
+                    mx = juce::jmax (mx, v);
+                    leds (g, all.withY (all.getBottom() - h * (float) (r + 1)).withHeight (numRed > 1 ? h - 1.0f : h), (float) v / (reductionRange * 10.0f) * b.getWidth(), true);
+                }
+                text = mx < 1 ? juce::String ("0") : u8 ("\xe2\x88\x92") + juce::String ((float) mx * 0.1f, 1).replaceCharacter ('.', ',');
             }
             g.setColour (logo.withAlpha (0.85f));
-            const float db = k < 2 ? px / b.getWidth() * 54.0f - 54.0f : (float) meterState[2] * 0.1f;
-            const auto text = k < 2 ? (px < 1.0f ? u8 ("\xe2\x80\x93") : (db < -0.5f ? u8 ("\xe2\x88\x92") : juce::String()) + juce::String (std::abs (juce::roundToInt (db))))
-                                    : (db < 0.05f ? juce::String ("0") : u8 ("\xe2\x88\x92") + juce::String (db, 1).replaceCharacter ('.', ','));
             g.drawText (text, b.withX (b.getRight() + 4.0f).withWidth (32.0f).expanded (0.0f, 3.0f), juce::Justification::centredRight);
         }
         if (innerOff)
@@ -437,7 +453,7 @@ private:
         juce::Graphics g (background);
         g.addTransform (juce::AffineTransform::scale (2.0f));
         const auto r = getLocalBounds().toFloat().reduced (1.0f);
-        g.setGradientFill (juce::ColourGradient (cream.brighter (0.06f), 0, r.getY(), creamDark, 0, r.getBottom(), false));
+        g.setGradientFill (juce::ColourGradient (theme.top, 0, r.getY(), theme.bottom, 0, r.getBottom(), false));
         g.fillRoundedRectangle (r, 6.0f);
         juce::Random rnd (11 + item);
         for (int y = 2; y < getHeight() - 2; ++y)
@@ -455,18 +471,17 @@ private:
         g.fillRoundedRectangle (meterArea.toFloat(), 4.0f);
         g.setColour (gold.withAlpha (0.5f));
         g.drawRoundedRectangle (meterArea.toFloat(), 4.0f, 1.0f);
-        g.setColour (gold.darker (0.5f));
+        g.setColour (theme.edge);
         g.drawRoundedRectangle (r, 6.0f, 1.4f);
     }
 
     static constexpr int plateW = 200, meterW = 172;
 
-    KP& proc;
+    RackModel& model;
     VintageLookAndFeel& lnf;
+    const RackTheme& theme;
     const int item, type;
     juce::AudioProcessor& module;
-    KlangbildAudioProcessor* eq = nullptr;
-    juce::RangedAudioParameter* syncParam = nullptr;
     juce::RangedAudioParameter* innerOn = nullptr;
 
     juce::TextButton nameKey;
@@ -476,19 +491,22 @@ private:
     std::vector<std::unique_ptr<Ctl>> controls;
     std::array<juce::String, 2> names;
 
-    juce::Rectangle<int> lowerLeft, meterArea, curveArea;
-    std::array<int, 3> meterState { 0, 0, -1 };
+    juce::Rectangle<int> lowerLeft, meterArea, displayArea;
+    std::vector<int> meterState { 0, 0 };
+    std::vector<std::pair<juce::String, juce::String>> readouts;
     juce::Image background;
-    double eqHash = 0.0;
+    double hash = 0.0;
     int slowTick = 0;
-    bool syncOn = false, innerOff = false, highlighted = false;
+    bool curve = false, innerOff = false, highlighted = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Strip)
 };
 
 //==============================================================================
-RackView::RackView (KP& p, VintageLookAndFeel& l) : proc (p), lnf (l)
+RackView::RackView (RackModel& m, VintageLookAndFeel& l, RackTheme t, int maxStripHeight)
+    : model (m), lnf (l), theme (t), maxStrip (maxStripHeight)
 {
+    strips.resize ((size_t) model.numItems());
     viewport.setViewedComponent (&content, false);
     viewport.setScrollBarsShown (true, false);
     viewport.setScrollBarThickness (10);
@@ -501,30 +519,30 @@ RackView::~RackView() = default;
 void RackView::sync()
 {
     std::vector<int> want;
-    for (int item : proc.getOrder())
-        if (proc.isItemOn (item) || item == revealed)
+    for (int item : model.order())
+        if (model.isOn (item) || item == revealed)
             want.push_back (item);
 
     bool changed = want != shown;
-    for (int i = 0; i < KP::numItems; ++i)
+    for (int i = 0; i < model.numItems(); ++i)
     {
         auto& s = strips[(size_t) i];
         const bool visible = std::find (want.begin(), want.end(), i) != want.end();
-        if (s != nullptr && (! visible || s->getType() != proc.slotType (i)))
+        if (s != nullptr && (! visible || s->getType() != model.variant (i)))
         {
             s.reset();
             changed = true;
         }
         if (visible && s == nullptr)
         {
-            s = std::make_unique<Strip> (proc, lnf, i, [this] (int item) { if (onOpen) onOpen (item); });
+            s = std::make_unique<Strip> (model, lnf, theme, i, [this] (int item) { if (onOpen) onOpen (item); });
             content.addAndMakeVisible (*s);
             changed = true;
         }
         if (s != nullptr)
         {
             s->setHighlighted (i == revealed);
-            s->setAlpha (proc.isItemOn (i) ? 1.0f : 0.6f);
+            s->setAlpha (model.isOn (i) ? 1.0f : 0.6f);
         }
     }
     if (changed)
@@ -557,15 +575,15 @@ void RackView::layoutStrips()
     }
 }
 
-void RackView::update (const ItemLevels& l)
+void RackView::update (const RackLevels& l)
 {
     float in = l.inputDb;
     for (int item : shown)
     {
-        const bool on = proc.isItemOn (item);
+        const bool on = model.isOn (item);
         const float out = on ? l.outDb[(size_t) item] : in;
         if (auto* s = strips[(size_t) item].get())
-            s->update (in, out, on ? l.reduction[(size_t) item] : juce::jmin (0.0f, l.reduction[(size_t) item]));
+            s->update (in, out, on);
         in = out;
     }
 }
@@ -596,3 +614,4 @@ void RackView::paint (juce::Graphics& g)
     g.setFont (lnf.labelFontRegular (18.0f));
     g.drawText (u8 ("Kein Modul eingeschaltet \xe2\x80\x93 oben einen Schalter auf AN stellen"), getLocalBounds(), juce::Justification::centred);
 }
+} // namespace kb

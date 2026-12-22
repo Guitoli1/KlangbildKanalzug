@@ -135,18 +135,9 @@ void KanalzugAudioProcessorEditor::setRackMode (bool rack)
 
 void KanalzugAudioProcessorEditor::updateLevels (float dt)
 {
-    // schneller Anstieg, 26 dB pro Sekunde Rücklauf
-    auto follow = [dt] (float& shown, float peak)
-    {
-        shown = juce::jmax (juce::Decibels::gainToDecibels (peak, -100.0f), shown - 26.0f * dt);
-    };
-    follow (levels.inputDb, proc.inputPeak.exchange (0.0f));
+    levels.update (rackModel, proc.inputPeak, proc.itemPeak.data(), dt);
     for (int i = 0; i < numItems; ++i)
-    {
-        follow (levels.outDb[(size_t) i], proc.itemPeak[(size_t) i].exchange (0.0f));
-        levels.reduction[(size_t) i] = proc.itemReduction (i);
         tiles[(size_t) i].meter.set (levels.outDb[(size_t) i], levels.reduction[(size_t) i], proc.isItemOn (i));
-    }
 }
 
 void KanalzugAudioProcessorEditor::selectModule (int index)

@@ -1,0 +1,100 @@
+#include "KanalzugRack.h"
+#include "RackEq.h"
+
+#include "../Modules/Duo/PluginProcessor.h"
+#include "../Modules/Box/PluginProcessor.h"
+#include "../Modules/EQ/PluginProcessor.h"
+
+using KP = KanalzugAudioProcessor;
+
+namespace
+{
+// Die wichtigsten Bedienelemente je Modul – Art (Drehregler, Schalter, Menü) ergibt sich aus dem Parameter
+const std::vector<kb::RackControl>& controlsFor (int item, int slotType)
+{
+    static const std::vector<kb::RackControl> fixed[KP::numFixed] = {
+        /* kal   */ { { "mode", "MODUS" }, { "iface", "MAX. EINGANG" }, { "ref", "REFERENZ" }, { "target", "ZIEL-SPITZE" }, { "trim", "FEINABGLEICH" } },
+        /* drive */ { { "mode", "CHARAKTER" }, { "drive", "DRIVE" }, { "tone", "TON" }, { "level", "PEGEL" } },
+        /* duo   */ { { "in", "EINGANG" }, { "gate", "NOISE GATE" }, { "level_a", "PEGEL A" }, { "blend", "A / B" }, { "level_b", "PEGEL B" }, { "out", "AUSGANG" } },
+        /* box   */ { { "level_a", "PEGEL A" }, { "blend", "A / B" }, { "level_b", "PEGEL B" }, { "lowcut", "LOW CUT" }, { "highcut", "HIGH CUT" }, { "out", "AUSGANG" } },
+        /* opto  */ { { "pr", "PEAK REDUCTION" }, { "gain", "GAIN" }, { "emphasis", "EMPHASIS" }, { "mix", "MIX" }, { "limit", "ARBEITSWEISE", "LIMIT", "COMPRESS" }, { "tube", "R\xc3\x96HRE" } },
+        /* eq    */ kb::rackeq::controls(),
+        /* raum  */ { { "d_on", "DOUBLER" }, { "d_mix", "MIX" }, { "e_on", "ECHO" }, { "e_time", "ZEIT" }, { "e_fb", "FEEDBACK" }, { "e_mix", "MIX" },
+                      { "s_on", "FEDERHALL" }, { "s_decay", "L\xc3\x84NGE" }, { "s_mix", "MIX" } },
+        /* gate  */ { { "thr", "SCHWELLE" }, { "range", "TIEFE" }, { "hold", "HALTEN" }, { "release", "RELEASE" } },
+    };
+    static const std::vector<kb::RackControl> slot[KP::numSlotTypes] = {
+        /* wah     */ { { "mode", "MODUS" }, { "type", "TYP" }, { "pedal", "PEDAL" }, { "resonance", "RESONANZ" }, { "intensity", "INTENSIT\xc3\x84T" }, { "tempo", "TEMPO" }, { "out", "AUSGANG" } },
+        /* fuzz    */ { { "type", "TYP" }, { "fuzz", "FUZZ" }, { "volume", "LAUTST\xc3\x84RKE" }, { "bias", "BIAS" }, { "tone", "TON" }, { "boost", "BOOST" }, { "fuzzOn", "FUZZ" }, { "boostOn", "BOOSTER" } },
+        /* sustain */ { { "mode", "CHARAKTER" }, { "sustain", "SUSTAIN" }, { "level", "PEGEL" }, { "attack", "ATTACK" }, { "release", "RELEASE" }, { "tone", "H\xc3\x96HEN" }, { "blend", "BLEND" } },
+        /* chorus  */ { { "mode", "MODUS" }, { "speed", "TEMPO" }, { "depth", "TIEFE" }, { "feedback", "R\xc3\x9c" "CKKOPPL." }, { "mix", "MIX" }, { "out", "AUSGANG" }, { "sync", "TEMPO", "TAKT", "FREI" }, { "division", "NOTENWERT" } },
+        /* vibe    */ { { "mode", "MODUS" }, { "speed", "TEMPO" }, { "depth", "TIEFE" }, { "shape", "FORM" }, { "out", "AUSGANG" }, { "sync", "TEMPO", "TAKT", "FREI" }, { "division", "NOTENWERT" } },
+        /* leslie  */ { { "speed", "GESCHWINDIGKEIT" }, { "drive", "R\xc3\x96HRE" }, { "accel", "HOCHLAUFEN" }, { "balance", "HORN/TROMMEL" }, { "width", "BREITE" }, { "mix", "MISCHUNG" } },
+        /* phaser  */ { { "stages", "STUFEN" }, { "speed", "TEMPO" }, { "depth", "TIEFE" }, { "manual", "MITTE" }, { "feedback", "RESONANZ" }, { "mix", "MIX" }, { "sync", "TEMPO", "TAKT", "FREI" }, { "division", "NOTENWERT" } },
+        /* analog  */ { { "time", "ZEIT" }, { "feedback", "WIEDERHOL." }, { "tone", "TON" }, { "mod", "MODULATION" }, { "mix", "MIX" }, { "sync", "ZEIT", "TAKT", "FREI" }, { "division", "NOTENWERT" } },
+        /* oktave  */ { { "down2", "2 OKT. TIEF" }, { "down1", "OKTAVE TIEF" }, { "dry", "DIREKT" }, { "fifth", "QUINTE/QUARTE" }, { "up1", "OKTAVE HOCH" }, { "tone", "TON" },
+                        { "analog", "MODUS", "ANALOG", "POLY" }, { "fourth", "INTERVALL", "QUARTE", "QUINTE" } },
+    };
+    return KP::isSlot (item) ? slot[(size_t) juce::jlimit (0, KP::numSlotTypes - 1, slotType)] : fixed[(size_t) item];
+}
+
+float paramValue (juce::AudioProcessor& p, const juce::String& id)
+{
+    for (auto* q : p.getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (q))
+            if (r->paramID == id)
+                return r->getValue();
+    return 0.0f;
+}
+bool isRate (const juce::String& id) { return id == "speed" || id == "time" || id == "e_time"; }
+}
+
+std::vector<int> KanalzugRackModel::order() const
+{
+    const auto o = proc.getOrder();
+    return { o.begin(), o.end() };
+}
+
+const std::vector<kb::RackControl>& KanalzugRackModel::controls (int item) { return controlsFor (item, proc.slotType (item)); }
+
+std::array<juce::String, 2> KanalzugRackModel::info (int item)
+{
+    std::array<juce::String, 2> n;
+    auto fill = [&n] (auto& m)
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto s = m.getSlotInfo (i);
+            n[(size_t) i] = juce::String (i == 0 ? "A  " : "B  ") + (s.loaded ? s.name : juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x93")));
+        }
+    };
+    if (auto* d = dynamic_cast<DuoAudioProcessor*> (&module (item))) fill (*d);
+    if (auto* b = dynamic_cast<BoxAudioProcessor*> (&module (item))) fill (*b);
+    return n;
+}
+
+std::vector<float> KanalzugRackModel::reductions (int item)
+{
+    const float r = proc.itemReduction (item);
+    return r < 0.0f ? std::vector<float>() : std::vector<float> { r };
+}
+
+bool KanalzugRackModel::controlState (int item, const juce::String& id, juce::String& label)
+{
+    if (item == KP::eq)
+        return kb::rackeq::controlState (dynamic_cast<KlangbildAudioProcessor&> (module (item)), id, label);
+    // Tempo im Songtakt: der freie Regler wirkt dann nicht – und umgekehrt der Notenwert
+    const bool division = id == "division";
+    if (! division && ! isRate (id)) return true;
+    const bool synced = paramValue (module (item), item == KP::raum ? "e_sync" : "sync") > 0.001f;
+    return division ? synced : ! synced;
+}
+
+juce::String KanalzugRackModel::dimmedText (int, const juce::String& id) { return isRate (id) ? juce::String ("IM TAKT") : juce::String(); }
+
+void KanalzugRackModel::curves (int item, const std::vector<double>& freqs, std::vector<std::vector<float>>& db)
+{
+    kb::rackeq::curve (dynamic_cast<KlangbildAudioProcessor&> (module (item)), freqs, db);
+}
+
+double KanalzugRackModel::stateHash (int item) { return kb::rackeq::stateHash (dynamic_cast<KlangbildAudioProcessor&> (module (item))); }

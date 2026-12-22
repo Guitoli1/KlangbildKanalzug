@@ -4,7 +4,7 @@
 #include "KanalzugProcessor.h"
 #include "VintageUI.h"
 #include "PresetBar.h"
-#include "RackView.h"
+#include "KanalzugRack.h"
 
 class KanalzugAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -23,7 +23,7 @@ private:
     {
         juce::TextButton key;
         juce::ToggleButton power;
-        TileMeter meter;                 // Leuchtleiste am unteren Rand der Kachel
+        kb::TileMeter meter;                 // Leuchtleiste am unteren Rand der Kachel
         std::unique_ptr<ButtonAttachment> attachment;
     };
 
@@ -61,8 +61,9 @@ private:
 
     // Ansicht: RACK (alle aktiven Module als Streifen) oder EINZELN (ein Modul groß)
     juce::TextButton rackButton, singleButton;
-    RackView rackView { proc, lnf };
-    ItemLevels levels;
+    KanalzugRackModel rackModel { proc };
+    kb::RackView rackView { rackModel, lnf, kb::RackTheme::cream() };
+    kb::RackLevels levels { KanalzugAudioProcessor::numItems };
     bool rackMode = false;
     void setRackMode (bool);
     juce::Rectangle<int> contentArea() const { return rackMode ? rackArea : moduleArea; }
