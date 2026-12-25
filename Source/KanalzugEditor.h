@@ -5,6 +5,7 @@
 #include "VintageUI.h"
 #include "PresetBar.h"
 #include "KanalzugRack.h"
+#include "LiveView.h"
 
 class KanalzugAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -59,14 +60,18 @@ private:
     std::unique_ptr<tuner::Panel> tunerPanel;
     void showTuner (bool);
 
-    // Ansicht: RACK (alle aktiven Module als Streifen) oder EINZELN (ein Modul groß)
-    juce::TextButton rackButton, singleButton;
+    // Ansicht: RACK (alle aktiven Module als Streifen), EINZELN (ein Modul groß) oder LIVE (Szenen für die Bühne)
+    juce::TextButton rackButton, singleButton, liveButton;
+    LiveView liveView { proc, lnf };
+    bool liveMode = false;
+    int seenTunerRequests = 0;
+    void setLiveMode (bool);
     KanalzugRackModel rackModel { proc };
     kb::RackView rackView { rackModel, lnf, kb::RackTheme::cream() };
     kb::RackLevels levels { KanalzugAudioProcessor::numItems };
     bool rackMode = false;
     void setRackMode (bool);
-    juce::Rectangle<int> contentArea() const { return rackMode ? rackArea : moduleArea; }
+    juce::Rectangle<int> contentArea() const { return rackMode || liveMode ? rackArea : moduleArea; }
     void updateLevels (float dt);
 
     juce::Slider outSlider;

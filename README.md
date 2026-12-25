@@ -20,7 +20,7 @@ wird mit dem Song bzw. Preset gespeichert.
 |---|---|
 | Kalibrator | Eingangspegel passend zu den NAM-Profilen |
 | Gate | Noise Gate gegen Rauschen und Brummen (Schwelle mit Hysterese, Halten, Release, Tiefe) – neu |
-| Pedal 1–4 | frei belegbare Steckplätze: **Wah, Fuzz, Sustain, Chorus, Vibe, Leslie, Phaser, Analog** (Eimerketten-Delay) oder **Oktave** (Oktaver/Harmonizer) – neu |
+| Pedal 1–4 | frei belegbare Steckplätze: **Wah, Fuzz, Sustain, Chorus, Vibe, Leslie, Phaser, Analog** (Eimerketten-Delay), **Oktave** (Oktaver/Harmonizer), **Harmonie** (zweite Stimme in der Tonart), **Akustik** (Holzkorpus) oder **Schwell** (Einblenden und Freeze) |
 | Drive | Overdrive/Booster vor dem Amp |
 | Duo | zwei NAM-Profile mischen (Mix oder Stereo) |
 | Box | zwei Boxen-IRs mit automatischem Ausrichten |
@@ -53,6 +53,24 @@ wird mit dem Song bzw. Preset gespeichert.
 - Ältere Songs laden unverändert; war der Opto „vor Drive“ gestellt, steht er auch jetzt vor dem Drive.
 - Tipp für zwei Amps im Stereobild: Duo **und** Box auf *Stereo* stellen. Auf einer Mono-Spur
   den Kanalzug als **Mono → Stereo** einsetzen.
+
+## LIVE: Szenen für die Bühne
+
+Knopf **LIVE** oben: acht große Felder, jedes hält einen kompletten Klang des Kanalzugs (Module an/aus, alle Regler,
+Pedaltypen, Reihenfolge, Ausgangspegel). Umgeschaltet wird ohne Pause und ohne Knacken.
+
+![Live-Ansicht](docs/live.png)
+
+- **Speichern:** leeres Feld antippen – der jetzige Klang liegt darin. Später: Feld wählen → *SPEICHERN*. Steht *GEÄNDERT* im Feld,
+  hast du seit dem Aufrufen etwas verstellt. *VIER VORSCHLÄGE ANLEGEN* macht aus deinem Klang Clean, Crunch, Solo und Fläche.
+- **Fußschalter:** Programmwechsel 1–8 rufen sofort die Szenen 1–8 auf. Andere Schalter: *MIDI LERNEN* → Feld antippen → Schalter treten.
+  Auch lernbar: nächste/vorige Szene, Stimmgerät, Wah-Pedal (ab Werk CC 11). Der Schalter muss als *Taster* arbeiten
+  (beim Treten 127, beim Loslassen 0).
+- **In Logic:** Logic gibt normalen Effekten kein MIDI. Dort schaltest du über den Parameter **Szene** um – per Automation oder
+  mit einem Fußschalter über Logics Controller-Zuweisungen (Parameter anfassen, ⌘L, Schalter treten).
+- **Als eigenes Programm:** *Klangbild Kanalzug Live* (kommt mit dem Klangbild-Installer) läuft ohne Logic. Unter *Options → Audio/MIDI Settings*
+  das Interface wählen, den Fußschalter anhaken, *Mute audio input* ausschalten, Puffer auf 64 oder 128. Tasten: 1–8 Szenen, ←/→ weiter, T Stimmgerät.
+- **NAM-Profile und Boxen-IRs** gelten für alle Szenen gemeinsam. Für zwei Amps: im Duo zwei Profile laden und je Szene *A / B* anders stellen.
 
 ## Klangbild Drive
 
@@ -89,7 +107,7 @@ Tab **Actions** → letzter grüner Lauf → **Artifacts** → `Klangbild-Kanalz
 | Ordner | Inhalt |
 |---|---|
 | `Source/` | Kanalzug: Verkettung, Überblenden, Zustand, Oberfläche |
-| `Modules/` | die einzelnen Plugins als Module (Kal, Gate, Drive, Duo, Box, Opto, EQ, Raum, Wah, Fuzz, Sustain, Chorus, Vibe, Leslie, Phaser, Analog, Oktave) |
+| `Modules/` | die einzelnen Plugins als Module (Kal, Gate, Drive, Duo, Box, Opto, EQ, Raum, Wah, Fuzz, Sustain, Chorus, Vibe, Leslie, Phaser, Analog, Oktave, Harmonie, Akustik, Schwell) |
 | `Shared/` | gemeinsame Bausteine (Vintage-Oberfläche, Presets, EQ-Filter) |
 | `ThirdParty/` | NeuralAmpModelerCore (MIT), AudioDSPTools (MIT), Eigen (MPL2), nlohmann/json (MIT) |
 

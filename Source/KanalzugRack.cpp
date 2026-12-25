@@ -34,6 +34,10 @@ const std::vector<kb::RackControl>& controlsFor (int item, int slotType)
         /* analog  */ { { "time", "ZEIT" }, { "feedback", "WIEDERHOL." }, { "tone", "TON" }, { "mod", "MODULATION" }, { "mix", "MIX" }, { "sync", "ZEIT", "TAKT", "FREI" }, { "division", "NOTENWERT" } },
         /* oktave  */ { { "down2", "2 OKT. TIEF" }, { "down1", "OKTAVE TIEF" }, { "dry", "DIREKT" }, { "fifth", "QUINTE/QUARTE" }, { "up1", "OKTAVE HOCH" }, { "tone", "TON" },
                         { "analog", "MODUS", "ANALOG", "POLY" }, { "fourth", "INTERVALL", "QUARTE", "QUINTE" } },
+        /* harmonie */ { { "key", "TONART", "", "", 96 }, { "scale", "TONLEITER", "", "", 128 }, { "int1", "STIMME 1", "", "", 128 }, { "level1", "PEGEL 1" }, { "int2", "STIMME 2", "", "", 128 }, { "level2", "PEGEL 2" },
+                        { "dry", "DIREKT" }, { "solo", "BEI AKKORDEN", "STUMM", "MIT" } },
+        /* akustik */ { { "shape", "KORPUSFORM", "", "", 128 }, { "electric", "QUELLE", "E-GIT.", "PIEZO" }, { "body", "KORPUS" }, { "tame", "ENTSCH\xc3\x84RFEN" }, { "bass", "BASS" }, { "air", "LUFT" }, { "room", "RAUM" }, { "out", "AUSGANG" } },
+        /* schwell */ { { "time", "SCHWELLZEIT" }, { "depth", "TIEFE" }, { "sens", "EMPFINDLICH" }, { "freeze", "FREEZE", "HALTEN", "AUS" }, { "auto", "AUTO-FREEZE" }, { "pad", "FL\xc3\x84" "CHE" }, { "fade", "\xc3\x9c" "BERGANG" }, { "shimmer", "SCHIMMER" } },
     };
     return KP::isSlot (item) ? slot[(size_t) juce::jlimit (0, KP::numSlotTypes - 1, slotType)] : fixed[(size_t) item];
 }
@@ -47,6 +51,12 @@ float paramValue (juce::AudioProcessor& p, const juce::String& id)
     return 0.0f;
 }
 bool isRate (const juce::String& id) { return id == "speed" || id == "time" || id == "e_time"; }
+bool hasSync (juce::AudioProcessor& p)
+{
+    for (auto* q : p.getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (q)) if (r->paramID == "sync" || r->paramID == "e_sync") return true;
+    return false;
+}
 }
 
 std::vector<int> KanalzugRackModel::order() const
@@ -86,6 +96,7 @@ bool KanalzugRackModel::controlState (int item, const juce::String& id, juce::St
     // Tempo im Songtakt: der freie Regler wirkt dann nicht – und umgekehrt der Notenwert
     const bool division = id == "division";
     if (! division && ! isRate (id)) return true;
+    if (! hasSync (module (item))) return true;
     const bool synced = paramValue (module (item), item == KP::raum ? "e_sync" : "sync") > 0.001f;
     return division ? synced : ! synced;
 }

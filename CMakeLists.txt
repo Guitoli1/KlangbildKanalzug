@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(KlangbildKanalzug VERSION 1.2.0)
+project(KlangbildKanalzug VERSION 1.3.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -51,12 +51,16 @@ juce_add_plugin(KlangbildKanalzug
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     AU_MAIN_TYPE kAudioUnitType_Effect
     VST3_CATEGORIES Fx
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Kanalzug Live braucht den Audio-Eingang, damit du mit deiner Gitarre spielen kannst."
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(KlangbildKanalzug PRIVATE
     Source/KanalzugProcessor.cpp
     Source/KanalzugEditor.cpp
     Source/KanalzugRack.cpp
+    Source/LiveView.cpp
+    Shared/PanelEditor.cpp
     Shared/RackView.cpp
     Shared/VintageUI.cpp
     Modules/Kal/PluginProcessor.cpp    Modules/Kal/PluginEditor.cpp
@@ -75,7 +79,10 @@ target_sources(KlangbildKanalzug PRIVATE
     Modules/Leslie/PluginProcessor.cpp Modules/Leslie/PluginEditor.cpp
     Modules/Phaser/PluginProcessor.cpp Modules/Phaser/PluginEditor.cpp
     Modules/Analog/PluginProcessor.cpp Modules/Analog/PluginEditor.cpp
-    Modules/Oktave/PluginProcessor.cpp Modules/Oktave/PluginEditor.cpp)
+    Modules/Oktave/PluginProcessor.cpp Modules/Oktave/PluginEditor.cpp
+    Modules/Harmonie/PluginProcessor.cpp Modules/Harmonie/PluginEditor.cpp
+    Modules/Akustik/PluginProcessor.cpp Modules/Akustik/PluginEditor.cpp
+    Modules/Schwell/PluginProcessor.cpp Modules/Schwell/PluginEditor.cpp)
 
 target_include_directories(KlangbildKanalzug PRIVATE Shared)
 target_include_directories(KlangbildKanalzug SYSTEM PRIVATE

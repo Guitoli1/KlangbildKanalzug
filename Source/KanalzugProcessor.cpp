@@ -19,6 +19,9 @@
 #include "../Modules/Phaser/PluginProcessor.h"
 #include "../Modules/Analog/PluginProcessor.h"
 #include "../Modules/Oktave/PluginProcessor.h"
+#include "../Modules/Harmonie/PluginProcessor.h"
+#include "../Modules/Akustik/PluginProcessor.h"
+#include "../Modules/Schwell/PluginProcessor.h"
 
 const std::array<KanalzugAudioProcessor::ItemInfo, KanalzugAudioProcessor::numItems>& KanalzugAudioProcessor::itemInfos()
 {
@@ -41,7 +44,8 @@ const std::array<KanalzugAudioProcessor::ItemInfo, KanalzugAudioProcessor::numIt
 
 const std::array<const char*, KanalzugAudioProcessor::numSlotTypes>& KanalzugAudioProcessor::slotTypeTitles()
 {
-    static const std::array<const char*, numSlotTypes> t = { "WAH", "FUZZ", "SUSTAIN", "CHORUS", "VIBE", "LESLIE", "PHASER", "ANALOG", "OKTAVE" };
+    static const std::array<const char*, numSlotTypes> t = { "WAH", "FUZZ", "SUSTAIN", "CHORUS", "VIBE", "LESLIE", "PHASER", "ANALOG", "OKTAVE",
+                                                                 "HARMONIE", "AKUSTIK", "SCHWELL" };
     return t;
 }
 
@@ -63,7 +67,10 @@ std::unique_ptr<juce::AudioProcessor> KanalzugAudioProcessor::makeSlotProcessor 
         case 5:  return std::make_unique<LeslieAudioProcessor>();
         case 6:  return std::make_unique<PhaserAudioProcessor>();
         case 7:  return std::make_unique<AnalogAudioProcessor>();
-        default: return std::make_unique<OktaveAudioProcessor>();
+        case 8:  return std::make_unique<OktaveAudioProcessor>();
+        case 9:  return std::make_unique<HarmonieAudioProcessor>();
+        case 10: return std::make_unique<AkustikAudioProcessor>();
+        default: return std::make_unique<SchwellAudioProcessor>();
     }
 }
 
@@ -116,6 +123,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout KanalzugAudioProcessor::crea
     l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "out", 1 }, "Ausgang",
         juce::NormalisableRange<float> (-24.0f, 12.0f, 0.01f), 0.0f,
         juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return (v > 0.0f ? "+" : "") + juce::String (v, 1) + " dB"; })));
+    juce::StringArray sceneNames { juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x93")) };
+    for (int i = 1; i <= live::numScenes; ++i) sceneNames.add ("Szene " + juce::String (i));
+    l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "scene", 1 }, "Szene", sceneNames, 0));
     return l;
 }
 
@@ -144,6 +154,11 @@ KanalzugAudioProcessor::KanalzugAudioProcessor()
     }
     pOut = apvts.getRawParameterValue ("out");
     pWah = apvts.getRawParameterValue ("wahpedal");
+    pScene = apvts.getParameter ("scene");
+    pWahParam = apvts.getParameter ("wahpedal");
+    for (int i = 0; i < live::numScenes; ++i) bindings[(size_t) i].store (live::Binding::pack (live::Binding::program, i));
+    bindings[live::wahPedal].store (live::Binding::pack (live::Binding::controller, 11));
+    lastCc.fill (0);
     setOrder (defaultOrder());
     activeOrder = orderPacked.load();
     startTimerHz (4);
@@ -199,10 +214,7 @@ void KanalzugAudioProcessor::setOrder (const Order& o)
     if (! isValid (o))
         return;
     orderPacked.store (pack (o));
-    juce::String s;
-    for (int v : o)
-        s << itemInfos()[(size_t) v].id << ",";
-    apvts.state.setProperty ("order", s.dropLastCharacters (1), nullptr);
+    apvts.state.setProperty ("order", orderText (o), nullptr);
 }
 
 bool KanalzugAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -249,6 +261,7 @@ void KanalzugAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     vuStateL = vuStateR = 0;
     tunerTap.prepare (sr);
     lastWah = pWah->load();
+    sceneParamReset.store (true);
     timerCallback();
 }
 
@@ -266,6 +279,9 @@ void KanalzugAudioProcessor::timerCallback()
 {
     for (int s = 0; s < numSlots; ++s)
         ensureSlotInstance (s, slotType (numFixed + s));
+    // Hat eine Szene im Audio-Thread die Reihenfolge geändert, den gespeicherten Zustand nachziehen
+    if (const auto now = orderText (getOrder()); apvts.state.getProperty ("order").toString() != now)
+        apvts.state.setProperty ("order", now, nullptr);
 
     int latency = 0;
     for (int i = 0; i < numFixed; ++i)
@@ -338,10 +354,22 @@ void KanalzugAudioProcessor::processItem (int item, juce::AudioBuffer<float>& st
     }
 }
 
-void KanalzugAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void KanalzugAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiIn)
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
+
+    // Szene: per MIDI, Knopf oder Automation des Parameters „Szene“
+    handleMidi (midiIn);
+    const int sceneParam = juce::roundToInt (pScene->convertFrom0to1 (pScene->getValue()));
+    if (sceneParamReset.exchange (false)) lastSceneParam = sceneParam;
+    if (sceneParam != lastSceneParam)
+    {
+        lastSceneParam = sceneParam;
+        if (sceneParam > 0) wantedScene.store (sceneParam - 1);
+    }
+    if (const int w = wantedScene.load(); w >= 0) applyScene (w);
+
     if (buffer.getNumChannels() < 2 || getTotalNumInputChannels() == 0)
         return;
 
@@ -436,6 +464,7 @@ void KanalzugAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
         for (int t = 0; t < numSlotTypes; ++t)
             if (auto* p = slots[(size_t) s].inst[(size_t) t].get())
                 addModule (*p, juce::String (itemInfos()[(size_t) (numFixed + s)].id) + "." + juce::String (slotTypeTitles()[(size_t) t]).toLowerCase());
+    saveScenes (root);
     copyXmlToBinary (root, destData);
 }
 
@@ -457,21 +486,8 @@ void KanalzugAudioProcessor::setStateInformation (const void* data, int sizeInBy
         if (optoPre)
             order = { kal, gate, 8, 9, opto, drive, duo, box, eq, 10, 11, raum };
 
-        if (tree.hasProperty ("order"))
-        {
-            Order o {};
-            const auto ids = juce::StringArray::fromTokens (tree.getProperty ("order").toString(), ",", "");
-            bool ok = ids.size() == numItems;
-            for (int i = 0; ok && i < numItems; ++i)
-            {
-                o[(size_t) i] = -1;
-                for (int k = 0; k < numItems; ++k)
-                    if (ids[i] == itemInfos()[(size_t) k].id)
-                        o[(size_t) i] = k;
-            }
-            if (ok && isValid (o))
-                order = o;
-        }
+        if (Order o {}; parseOrder (tree.getProperty ("order").toString(), o))
+            order = o;
         apvts.replaceState (tree);
         for (auto* p : getParameters())
             if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
@@ -497,6 +513,310 @@ void KanalzugAudioProcessor::setStateInformation (const void* data, int sizeInBy
     for (int s = 0; s < numSlots; ++s)
         ensureSlotInstance (s, slotType (numFixed + s));
     lastWah = pWah->load();
+    loadScenes (*root);
+}
+
+//==============================================================================
+// Szenen
+juce::String KanalzugAudioProcessor::orderText (const Order& o)
+{
+    juce::String s;
+    for (int v : o) s << itemInfos()[(size_t) v].id << ",";
+    return s.dropLastCharacters (1);
+}
+
+bool KanalzugAudioProcessor::parseOrder (const juce::String& text, Order& o)
+{
+    const auto ids = juce::StringArray::fromTokens (text, ",", "");
+    if (ids.size() != numItems) return false;
+    for (int i = 0; i < numItems; ++i)
+    {
+        o[(size_t) i] = -1;
+        for (int k = 0; k < numItems; ++k)
+            if (ids[i] == itemInfos()[(size_t) k].id) o[(size_t) i] = k;
+    }
+    return isValid (o);
+}
+
+juce::String KanalzugAudioProcessor::slotKey (int slot, int type) const
+{
+    return juce::String (itemInfos()[(size_t) (numFixed + slot)].id) + "." + juce::String (slotTypeTitles()[(size_t) type]).toLowerCase();
+}
+
+// Alle Parameter, die zu einer Szene gehören. wanted = nullptr: der jetzige Zustand;
+// sonst die Pedaltypen, die in der gespeicherten Szene stecken (fehlende Pedale werden angelegt)
+std::map<juce::String, juce::RangedAudioParameter*> KanalzugAudioProcessor::sceneParameters (const std::map<juce::String, float>* wanted)
+{
+    std::map<juce::String, juce::RangedAudioParameter*> m;
+    auto add = [&m] (juce::AudioProcessor& p, const juce::String& prefix)
+    {
+        for (auto* q : p.getParameters())
+            if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (q))
+                if (! rp->paramID.containsIgnoreCase ("analyzer"))
+                    m[prefix + "/" + rp->paramID] = rp;
+    };
+    add (*this, "main");
+    m.erase ("main/scene"); m.erase ("main/wahpedal");
+    for (int i = 0; i < numFixed; ++i)
+        add (*fixedFx[(size_t) i].processor, itemInfos()[(size_t) i].id);
+    for (int s = 0; s < numSlots; ++s)
+    {
+        int type = slotType (numFixed + s);
+        if (wanted != nullptr)
+            if (const auto it = wanted->find ("main/" + typeParamID (numFixed + s)); it != wanted->end())
+                type = juce::jlimit (0, numSlotTypes - 1, juce::roundToInt (it->second));
+        add (*ensureSlotInstance (s, type), slotKey (s, type));
+        // Die Pedalstellung des Wah kommt vom Fuß, nicht aus der Szene
+        if (type == 0) m.erase (slotKey (s, type) + "/pedal");
+    }
+    return m;
+}
+
+void KanalzugAudioProcessor::storeScene (int index, const juce::String& name)
+{
+    auto& s = scenes[(size_t) index];
+    s.values.clear();
+    for (auto& [key, p] : sceneParameters (nullptr))
+        s.values[key] = p->convertFrom0to1 (p->getValue());
+    s.order = orderText (getOrder());
+    if (name.isNotEmpty()) s.name = name;
+    if (s.name.isEmpty()) s.name = "Szene " + juce::String (index + 1);
+    s.used = true;
+    compileScenes();
+    activeScene.store (index);
+    lastWah = pWah->load();
+    // Parameter mitziehen, ohne die Szene noch einmal aufzurufen
+    pScene->setValueNotifyingHost (pScene->convertTo0to1 ((float) (index + 1)));
+    sceneParamReset.store (true);
+}
+
+void KanalzugAudioProcessor::clearScene (int index)
+{
+    scenes[(size_t) index] = {};
+    compileScenes();
+    if (activeScene.load() == index) activeScene.store (-1);
+}
+
+void KanalzugAudioProcessor::renameScene (int index, const juce::String& name)
+{
+    if (name.trim().isNotEmpty()) scenes[(size_t) index].name = name.trim();
+}
+
+void KanalzugAudioProcessor::selectScene (int index)
+{
+    if (juce::isPositiveAndBelow (index, live::numScenes) && scenes[(size_t) index].used) wantedScene.store (index);
+}
+
+void KanalzugAudioProcessor::compileScenes()
+{
+    std::array<live::Compiled, live::numScenes> c;
+    for (int i = 0; i < live::numScenes; ++i)
+    {
+        const auto& s = scenes[(size_t) i];
+        if (! s.used) continue;
+        auto& t = c[(size_t) i];
+        t.used = true;
+        Order o = defaultOrder(); parseOrder (s.order, o); t.order = pack (o);
+
+        const auto params = sceneParameters (&s.values);
+        // Nur Module, die in der Szene laufen, bekommen neue Werte: ausgeschaltete blenden ungestört aus
+        auto runs = [&s] (const juce::String& id) { const auto it = s.values.find ("main/on_" + id); return it != s.values.end() && it->second > 0.5f; };
+        std::vector<std::pair<juce::AudioProcessorParameter*, float>> mains;
+        for (auto& [key, p] : params)
+        {
+            const auto it = s.values.find (key);
+            if (it == s.values.end()) continue;
+            const auto id = key.upToFirstOccurrenceOf ("/", false, false).upToFirstOccurrenceOf (".", false, false);
+            if (id == "main") mains.push_back ({ p, p->convertTo0to1 (it->second) });
+            else if (runs (id)) t.values.push_back ({ p, p->convertTo0to1 (it->second) });
+        }
+        // erst die Einstellungen, dann ein- und ausschalten
+        t.values.insert (t.values.end(), mains.begin(), mains.end());
+    }
+    const juce::SpinLock::ScopedLockType sl (compiledLock);
+    compiled.swap (c);
+}
+
+void KanalzugAudioProcessor::applyScene (int index)
+{
+    const juce::SpinLock::ScopedTryLockType sl (compiledLock);
+    if (! sl.isLocked()) return;                       // wird gerade gespeichert: im nächsten Block noch einmal
+    wantedScene.store (-1);
+    const auto& c = compiled[(size_t) index];
+    if (! c.used) return;
+    for (auto& [p, v] : c.values)
+        if (std::abs (p->getValue() - v) > 1.0e-6f)
+            p->setValueNotifyingHost (v);
+    orderPacked.store (c.order);
+    activeScene.store (index);
+    lastSceneParam = index + 1;
+    if (juce::roundToInt (pScene->convertFrom0to1 (pScene->getValue())) != lastSceneParam)
+        pScene->setValueNotifyingHost (pScene->convertTo0to1 ((float) lastSceneParam));
+}
+
+bool KanalzugAudioProcessor::isSceneModified()
+{
+    const int a = activeScene.load();
+    if (a < 0) return false;
+    const auto& c = compiled[(size_t) a];              // nur der Message-Thread schreibt hier
+    if (! c.used) return false;
+    if (orderPacked.load() != c.order) return true;
+    for (auto& [p, v] : c.values)
+        if (std::abs (p->getValue() - v) > 2.0e-4f) return true;
+    return false;
+}
+
+juce::StringArray KanalzugAudioProcessor::sceneModules (int index) const
+{
+    juce::StringArray a;
+    const auto& s = scenes[(size_t) index];
+    Order o = defaultOrder(); parseOrder (s.order, o);
+    for (int item : o)
+    {
+        const auto on = s.values.find ("main/" + onParamID (item));
+        if (on == s.values.end() || on->second < 0.5f || item == kal) continue;
+        juce::String t (itemInfos()[(size_t) item].title);
+        if (isSlot (item))
+            if (const auto ty = s.values.find ("main/" + typeParamID (item)); ty != s.values.end())
+                t = slotTypeTitles()[(size_t) juce::jlimit (0, numSlotTypes - 1, juce::roundToInt (ty->second))];
+        a.add (t);
+    }
+    return a;
+}
+
+void KanalzugAudioProcessor::makeStarterScenes()
+{
+    juce::MemoryBlock before;                          // jetzigen Klang danach wiederherstellen
+    getStateInformation (before);
+    auto setM = [] (juce::AudioProcessor& p, const char* id, float v)
+    {
+        for (auto* q : p.getParameters())
+            if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (q)) if (rp->paramID == id) rp->setValueNotifyingHost (rp->convertTo0to1 (v));
+    };
+    auto on = [this] (int item, bool b) { if (auto* p = apvts.getParameter (onParamID (item))) p->setValueNotifyingHost (b ? 1.0f : 0.0f); };
+    auto pedal = [&] (int slot, int type, bool b) { auto* p = apvts.getParameter (typeParamID (numFixed + slot)); p->setValueNotifyingHost (p->convertTo0to1 ((float) type)); ensureSlotInstance (slot, type); on (numFixed + slot, b); };
+    auto out = [this] (float db) { auto* p = apvts.getParameter ("out"); p->setValueNotifyingHost (p->convertTo0to1 (db)); };
+    auto& dr = *fixedFx[drive].processor; auto& ra = *fixedFx[raum].processor;
+    const float baseOut = pOut->load();
+
+    // Pedal 4 (Schwell) nur in „Fläche“; die übrigen Module bleiben, wie sie sind
+    on (raum, true); setM (ra, "d_on", 0); setM (ra, "s_on", 1); setM (ra, "s_mix", 18); setM (ra, "e_on", 0);
+    on (drive, false); on (opto, true); pedal (3, 4, false);
+    storeScene (0, "Clean");
+    on (opto, false); on (drive, true); setM (dr, "drive", 35); setM (dr, "level", 0); setM (ra, "s_mix", 12);
+    storeScene (1, "Crunch");
+    setM (dr, "drive", 65); setM (dr, "level", 0); setM (ra, "e_on", 1); setM (ra, "e_mix", 22); out (juce::jmin (12.0f, baseOut + 3.0f));
+    storeScene (2, "Solo");
+    on (drive, false); on (opto, true); out (baseOut); pedal (3, 11, true); slots[3].inst[11]->setCurrentProgram (3); setM (ra, "s_mix", 40); setM (ra, "e_mix", 30);
+    storeScene (3, juce::String (juce::CharPointer_UTF8 ("Fl\xc3\xa4" "che")));
+    const auto keep = scenes;
+    setStateInformation (before.getData(), (int) before.getSize());
+    scenes = keep;
+    compileScenes();
+    activeScene.store (-1);
+}
+
+//==============================================================================
+void KanalzugAudioProcessor::trigger (int action, int value)
+{
+    const int a = activeScene.load();
+    auto step = [this, a] (int dir)
+    {
+        const juce::SpinLock::ScopedTryLockType sl (compiledLock);
+        if (! sl.isLocked()) return;
+        for (int k = 1; k <= live::numScenes; ++k)
+        {
+            const int i = ((a < 0 ? (dir > 0 ? -1 : 0) : a) + dir * k + 2 * live::numScenes) % live::numScenes;
+            if (compiled[(size_t) i].used) { wantedScene.store (i); return; }
+        }
+    };
+    if (action < live::numScenes)            wantedScene.store (action);
+    else if (action == live::next)           step (+1);
+    else if (action == live::previous)       step (-1);
+    else if (action == live::tunerToggle)    tunerRequests.fetch_add (1);
+    else if (action == live::wahPedal)       pWahParam->setValueNotifyingHost ((float) value / 127.0f);
+}
+
+void KanalzugAudioProcessor::handleMidi (const juce::MidiBuffer& midiIn)
+{
+    using B = live::Binding;
+    for (const auto meta : midiIn)
+    {
+        const auto m = meta.getMessage();
+        int code = 0, value = 127; bool pressed = true;
+        if (m.isProgramChange())   code = B::pack (B::program, m.getProgramChangeNumber());
+        else if (m.isController())
+        {
+            const int cc = m.getControllerNumber();
+            value = m.getControllerValue();
+            code = B::pack (B::controller, cc);
+            pressed = value >= 64 && lastCc[(size_t) cc] < 64;
+            lastCc[(size_t) cc] = value;
+        }
+        else if (m.isNoteOn())     code = B::pack (B::note, m.getNoteNumber());
+        else continue;
+        lastMidi.store (code); midiCount.fetch_add (1);
+
+        if (const int learn = learnAction.load(); learn >= 0)
+        {
+            const bool fits = learn == live::wahPedal ? m.isController() : pressed;
+            if (! fits) continue;
+            for (auto& b : bindings) if (b.load() == code) b.store (0);      // jeder Schalter hat nur eine Aufgabe
+            bindings[(size_t) learn].store (code);
+            learnAction.store (-1);
+            continue;
+        }
+        for (int a = 0; a < live::numActions; ++a)
+            if (bindings[(size_t) a].load() == code && (a == live::wahPedal || pressed))
+                trigger (a, value);
+    }
+}
+
+//==============================================================================
+void KanalzugAudioProcessor::saveScenes (juce::XmlElement& root) const
+{
+    auto* e = root.createNewChildElement ("Scenes");
+    e->setAttribute ("active", activeScene.load());
+    juce::StringArray b;
+    for (auto& v : bindings) b.add (juce::String (v.load()));
+    e->setAttribute ("midi", b.joinIntoString (","));
+    for (int i = 0; i < live::numScenes; ++i)
+    {
+        const auto& s = scenes[(size_t) i];
+        if (! s.used) continue;
+        auto* c = e->createNewChildElement ("Scene");
+        c->setAttribute ("index", i); c->setAttribute ("name", s.name); c->setAttribute ("order", s.order);
+        juce::String t;
+        for (auto& [key, v] : s.values) t << key << "=" << juce::String (v, 5) << ";";
+        c->addTextElement (t);
+    }
+}
+
+void KanalzugAudioProcessor::loadScenes (const juce::XmlElement& root)
+{
+    scenes = {};
+    int active = -1;
+    if (auto* e = root.getChildByName ("Scenes"))
+    {
+        active = e->getIntAttribute ("active", -1);
+        const auto b = juce::StringArray::fromTokens (e->getStringAttribute ("midi"), ",", "");
+        if (b.size() == live::numActions)
+            for (int i = 0; i < live::numActions; ++i) bindings[(size_t) i].store (b[i].getIntValue());
+        for (auto* c : e->getChildWithTagNameIterator ("Scene"))
+        {
+            const int i = c->getIntAttribute ("index", -1);
+            if (! juce::isPositiveAndBelow (i, live::numScenes)) continue;
+            auto& s = scenes[(size_t) i];
+            s.used = true; s.name = c->getStringAttribute ("name"); s.order = c->getStringAttribute ("order");
+            for (const auto& pair : juce::StringArray::fromTokens (c->getAllSubText(), ";", ""))
+                if (pair.contains ("="))
+                    s.values[pair.upToFirstOccurrenceOf ("=", false, false).trim()] = pair.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
+        }
+    }
+    compileScenes();
+    activeScene.store (juce::isPositiveAndBelow (active, live::numScenes) && scenes[(size_t) active].used ? active : -1);
+    wantedScene.store (-1);
+    sceneParamReset.store (true);
 }
 
 juce::AudioProcessorEditor* KanalzugAudioProcessor::createEditor() { return new kb::ScaledEditor (*this, new KanalzugAudioProcessorEditor (*this)); }

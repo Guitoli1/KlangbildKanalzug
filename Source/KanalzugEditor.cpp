@@ -60,7 +60,7 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
     tunerPanel->onClose = [this] { showTuner (false); };
     addChildComponent (*tunerPanel);
 
-    for (auto* b : { &rackButton, &singleButton })
+    for (auto* b : { &rackButton, &singleButton, &liveButton })
     {
         b->getProperties().set ("noLamp", true);
         b->setColour (juce::TextButton::buttonOnColourId, gold);
@@ -70,8 +70,15 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
     rackButton.setTooltip (u8 ("Alle eingeschalteten Module untereinander zeigen"));
     singleButton.setButtonText ("EINZELN");
     singleButton.setTooltip (u8 ("Ein Modul gro\xc3\x9f zeigen"));
+    liveButton.setButtonText ("LIVE");
+    liveButton.setTooltip (u8 ("Szenen f\xc3\xbcr die B\xc3\xbchne: ganze Kl\xc3\xa4nge per Knopf, Automation oder Fu\xc3\x9fschalter umschalten"));
+    liveButton.onClick = [this] { setLiveMode (true); proc.apvts.state.setProperty ("live", true, nullptr); };
+    liveView.onTuner = [this] { showTuner (! tunerPanel->isVisible()); };
+    addChildComponent (liveView);
     auto choose = [this] (bool rack)
     {
+        setLiveMode (false);
+        proc.apvts.state.setProperty ("live", false, nullptr);
         setRackMode (rack);
         proc.apvts.state.setProperty ("rack", rack, nullptr);
         kb::ScaledEditor::sharedSettings().setValue ("kanalzugRack", rack);   // Vorgabe für neue Kanalzüge
@@ -89,6 +96,9 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
     setSize (1280, 860);
     selected = juce::jlimit (0, numItems - 1, (int) proc.apvts.state.getProperty ("selected", 2));
     setRackMode ((bool) proc.apvts.state.getProperty ("rack", kb::ScaledEditor::sharedSettings().getBoolValue ("kanalzugRack", false)));
+    seenTunerRequests = proc.tunerRequests.load();
+    // Als eigenständige App ist die Bühnen-Ansicht der Normalfall
+    if ((bool) proc.apvts.state.getProperty ("live", juce::JUCEApplicationBase::isStandaloneApp())) setLiveMode (true);
     startTimerHz (60);
 }
 
@@ -106,6 +116,27 @@ void KanalzugAudioProcessorEditor::showTuner (bool on)
     tunerButton.setToggleState (on, juce::dontSendNotification);
     tunerPanel->setVisible (on);
     if (on) tunerPanel->toFront (false);
+}
+
+void KanalzugAudioProcessorEditor::setLiveMode (bool on)
+{
+    if (on == liveMode) return;
+    if (tunerPanel->isVisible()) showTuner (false);
+    liveMode = on;
+    liveButton.setToggleState (on, juce::dontSendNotification);
+    if (on)
+    {
+        rackButton.setToggleState (false, juce::dontSendNotification);
+        singleButton.setToggleState (false, juce::dontSendNotification);
+        moduleEditor.reset();
+        typeAttachment.reset();
+        typeBox.setVisible (false);
+        modulePresets.setVisible (false); moduleHolder.setVisible (false); rackView.setVisible (false);
+        for (auto& t : tiles) t.key.setToggleState (false, juce::dontSendNotification);
+    }
+    liveView.setActive (on);
+    tunerPanel->setBounds (contentArea());
+    repaint();
 }
 
 void KanalzugAudioProcessorEditor::setRackMode (bool rack)
@@ -143,6 +174,15 @@ void KanalzugAudioProcessorEditor::updateLevels (float dt)
 void KanalzugAudioProcessorEditor::selectModule (int index)
 {
     if (tunerPanel != nullptr && tunerPanel->isVisible()) showTuner (false);
+    if (liveMode)
+    {
+        // Kachel in der Bühnen-Ansicht angeklickt: Modul in der zuletzt benutzten Ansicht zeigen
+        setLiveMode (false);
+        proc.apvts.state.setProperty ("live", false, nullptr);
+        selected = index;
+        setRackMode (rackMode);
+        if (! rackMode) return;
+    }
     if (index == selected && ! rackMode && moduleEditor != nullptr && shownTypes[(size_t) index] == proc.slotType (index))
         return;
     selected = index;
@@ -205,7 +245,7 @@ void KanalzugAudioProcessorEditor::timerCallback()
         if (proc.slotType (i) != shownTypes[(size_t) i])
         {
             tiles[(size_t) i].key.setButtonText (proc.itemTitle (i));
-            if (i == selected && ! rackMode)
+            if (i == selected && ! rackMode && ! liveMode)
                 selectModule (i);
             else
                 shownTypes[(size_t) i] = proc.slotType (i);
@@ -213,10 +253,16 @@ void KanalzugAudioProcessorEditor::timerCallback()
 
     constexpr float dt = 1.0f / 60.0f;
     updateLevels (dt);
-    if (rackMode)
+    if (rackMode && ! liveMode)
     {
         rackView.sync();
         rackView.update (levels);
+    }
+    if (const int r = proc.tunerRequests.load(); r != seenTunerRequests)
+    {
+        // Fußschalter „Stimmgerät“
+        if ((r - seenTunerRequests) % 2 != 0) showTuner (! tunerPanel->isVisible());
+        seenTunerRequests = r;
     }
     vuLeft.update (proc.vuL.load(), proc.meterL.exchange (0.0f), dt);
     vuRight.update (proc.vuR.load(), proc.meterR.exchange (0.0f), dt);
@@ -355,7 +401,8 @@ void KanalzugAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("KANALZUG", juce::Rectangle<float> (logoArea.getX() + sw + 12.0f, 24.0f, 220.0f, 32.0f), juce::Justification::centredLeft);
     g.setColour (logo.withAlpha (0.45f));
     g.setFont (lnf.labelFontRegular (12.0f));
-    g.drawText (rackMode ? u8 ("Name im Streifen anklicken: Modul gro\xc3\x9f \xc3\xb6" "ffnen \xc2\xb7 Kachel ziehen: verschieben")
+    g.drawText (liveMode ? u8 ("Feld antippen: Klang umschalten \xc2\xb7 Doppelklick: umbenennen \xc2\xb7 Tasten 1 bis 8 in der App")
+              : rackMode ? u8 ("Name im Streifen anklicken: Modul gro\xc3\x9f \xc3\xb6" "ffnen \xc2\xb7 Kachel ziehen: verschieben")
                          : u8 ("Klicken: bearbeiten \xc2\xb7 Ziehen: im Signalweg verschieben \xc2\xb7 Schalter darunter: an/aus"),
                 juce::Rectangle<float> (34.0f, 62.0f, 600.0f, 16.0f), juce::Justification::centredLeft);
 
@@ -422,15 +469,17 @@ void KanalzugAudioProcessorEditor::resized()
     header = { 0, 0, W, 190 };
     typeLabel = { W - 24 - 320 - 86 - 200, 26, 180, 14 };
     typeBox.setBounds (W - 24 - 320 - 86 - 200, 44, 180, 30);
-    tunerButton.setBounds (W - 24 - 320 - 86 - 200 - 170, 44, 150, 30);
-    rackButton.setBounds (318, 44, 68, 30);
-    singleButton.setBounds (388, 44, 76, 30);
+    tunerButton.setBounds (524, 44, 112, 30);
+    rackButton.setBounds (318, 44, 60, 30);
+    singleButton.setBounds (380, 44, 72, 30);
+    liveButton.setBounds (454, 44, 56, 30);
     layoutTiles (shownOrder);
 
     modulePresets.setBounds (16, 194, W - 32, kb::PresetBar::height);
     moduleArea = juce::Rectangle<int> (16, 194 + kb::PresetBar::height + 10, W - 32, getHeight() - 194 - kb::PresetBar::height - 10 - 14);
     rackArea = { 16, 200, W - 32, getHeight() - 200 - 14 };   // im Rack entfällt die Preset-Zeile des Moduls
     rackView.setBounds (rackArea);
+    liveView.setBounds (rackArea);
     renderTolex();
     layoutModuleEditor();
     tunerPanel->setBounds (contentArea());

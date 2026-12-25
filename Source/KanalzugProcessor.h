@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "TunerPanel.h"
+#include "Scenes.h"
 
 // Der Kanalzug verkettet die Klangbild-Plugins als Module. Der Kalibrator steht immer vorn,
 // alle anderen Kacheln – feste Module und vier frei belegbare Pedal-Steckplätze – lassen sich
@@ -38,7 +39,7 @@ public:
 
     //==========================================================================
     // Kacheln: 0–7 feste Module, 8–11 Pedal-Steckplätze
-    static constexpr int numFixed = 8, numSlots = 4, numItems = numFixed + numSlots, numSlotTypes = 9;
+    static constexpr int numFixed = 8, numSlots = 4, numItems = numFixed + numSlots, numSlotTypes = 12;
     enum Fixed { kal = 0, drive, duo, box, opto, eq, raum, gate };
     struct ItemInfo { const char* id; const char* title; bool defaultOn; };
     static const std::array<ItemInfo, numItems>& itemInfos();
@@ -66,6 +67,22 @@ public:
     float itemReduction (int item);          // aktuelle Pegelreduktion in dB (positiv), -1 = Modul hat keine; nur Message-Thread
     tuner::Tap tunerTap;                     // eingebautes Stimmgerät (misst den Eingang)
 
+    //==========================================================================
+    // Szenen (alles hier vom Message-Thread aus)
+    void storeScene (int index, const juce::String& name = {});     // jetzigen Klang ablegen
+    void clearScene (int index);
+    void renameScene (int index, const juce::String& name);
+    void selectScene (int index);                                    // wirkt am nächsten Blockanfang
+    void makeStarterScenes();                                        // vier Vorschläge aus dem jetzigen Klang
+    const live::Scene& getScene (int index) const { return scenes[(size_t) index]; }
+    int getActiveScene() const { return activeScene.load(); }        // -1 = keine
+    bool isSceneModified();                                          // seit dem Aufrufen etwas verstellt?
+    juce::StringArray sceneModules (int index) const;                // eingeschaltete Module in Signalreihenfolge
+    std::array<std::atomic<int>, live::numActions> bindings {};      // MIDI-Zuordnung (live::Binding)
+    std::atomic<int> learnAction { -1 };                             // diese Aktion wartet auf einen Fußschalter
+    std::atomic<int> lastMidi { 0 };                                 // zuletzt empfangen, zur Anzeige
+    std::atomic<int> midiCount { 0 }, tunerRequests { 0 };
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void timerCallback() override;   // Latenz melden, gewählte Pedaltypen bereitstellen
@@ -75,6 +92,27 @@ private:
     static Order unpack (juce::uint64);
     static bool isValid (const Order&);
     void processItem (int item, juce::AudioBuffer<float>&, int n);
+
+    // Szenen
+    std::array<live::Scene, live::numScenes> scenes;
+    std::array<live::Compiled, live::numScenes> compiled;
+    juce::SpinLock compiledLock;
+    std::atomic<int> activeScene { -1 }, wantedScene { -1 };
+    int lastSceneParam = 0;                                          // Audio-Thread
+    std::atomic<bool> sceneParamReset { true };                      // nach dem Laden: Parameterwert übernehmen, ohne umzuschalten
+    juce::RangedAudioParameter* pScene = nullptr;
+    juce::RangedAudioParameter* pWahParam = nullptr;
+    std::array<int, 128> lastCc {};
+    void compileScenes();
+    void applyScene (int index);                                     // Audio-Thread
+    void handleMidi (const juce::MidiBuffer&);                       // Audio-Thread
+    void trigger (int action, int value);                            // Audio-Thread
+    std::map<juce::String, juce::RangedAudioParameter*> sceneParameters (const std::map<juce::String, float>* wanted);
+    juce::String slotKey (int slot, int type) const;
+    void saveScenes (juce::XmlElement&) const;
+    void loadScenes (const juce::XmlElement&);
+    static juce::String orderText (const Order&);
+    static bool parseOrder (const juce::String&, Order&);
 
     struct Fx
     {

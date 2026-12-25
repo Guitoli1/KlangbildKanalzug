@@ -1,0 +1,274 @@
+#include "LiveView.h"
+
+using namespace vintage;
+
+namespace
+{
+juce::String u8 (const char* s) { return juce::String (juce::CharPointer_UTF8 (s)); }
+// Großbuchstaben samt Umlauten (toUpperCase lässt sie je nach System stehen)
+juce::String upper (const juce::String& s)
+{
+    return s.toUpperCase().replace (u8 ("\xc3\xa4"), u8 ("\xc3\x84")).replace (u8 ("\xc3\xb6"), u8 ("\xc3\x96")).replace (u8 ("\xc3\xbc"), u8 ("\xc3\x9c"));
+}
+const juce::Colour sceneColour[live::numScenes] = {
+    juce::Colour (0xff8cc4ec), juce::Colour (0xffe9a04a), juce::Colour (0xffe8553a), juce::Colour (0xff9bd67a),
+    juce::Colour (0xffe58fb0), juce::Colour (0xffd9c75a), juce::Colour (0xffb49ae6), juce::Colour (0xff6fd0c0) };
+}
+
+LiveView::LiveView (KanalzugAudioProcessor& p, VintageLookAndFeel& l) : proc (p), lnf (l)
+{
+    auto setup = [this] (juce::TextButton& b, const juce::String& text, const juce::String& tip, std::function<void()> f)
+    {
+        b.setButtonText (text); b.setTooltip (tip); b.getProperties().set ("noLamp", true);
+        b.setColour (juce::TextButton::buttonOnColourId, gold);
+        b.setWantsKeyboardFocus (false);
+        b.onClick = std::move (f);
+        addAndMakeVisible (b);
+    };
+    setup (saveButton, "SPEICHERN", u8 ("Den jetzigen Klang in das gew\xc3\xa4hlte Feld legen"), [this] { endRename (true); proc.storeScene (selected); repaint(); });
+    setup (renameButton, "UMBENENNEN", u8 ("Oder Doppelklick auf das Feld"), [this] { beginRename (selected); });
+    setup (clearButton, "LEEREN", u8 ("Das gew\xc3\xa4hlte Feld leeren"), [this] { endRename (false); proc.clearScene (selected); repaint(); });
+    setup (learnButton, "MIDI LERNEN", u8 ("Feld antippen, dann den Fu\xc3\x9fschalter treten"), [this] { setLearning (! learning); });
+    setup (starterButton, u8 ("VIER VORSCHL\xc3\x84GE ANLEGEN"), u8 ("Clean, Crunch, Solo und Fl\xc3\xa4" "che aus deinem jetzigen Klang"), [this] { proc.makeStarterScenes(); proc.selectScene (0); repaint(); });
+    setWantsKeyboardFocus (true);
+}
+
+LiveView::~LiveView() { stopTimer(); }
+
+void LiveView::setActive (bool on)
+{
+    setVisible (on);
+    if (on)
+    {
+        if (proc.getActiveScene() >= 0) selected = proc.getActiveScene();
+        startTimerHz (30);
+        if (juce::JUCEApplicationBase::isStandaloneApp() && isShowing()) grabKeyboardFocus();
+    }
+    else { stopTimer(); setLearning (false); endRename (true); }
+}
+
+void LiveView::setLearning (bool on)
+{
+    learning = on;
+    proc.learnAction.store (-1);
+    learnButton.setToggleState (on, juce::dontSendNotification);
+    learnButton.setButtonText (on ? "FERTIG" : "MIDI LERNEN");
+    repaint();
+}
+
+void LiveView::press (int i)
+{
+    endRename (true);
+    selected = i;
+    if (learning) proc.learnAction.store (i);
+    else if (proc.getScene (i).used) proc.selectScene (i);
+    else proc.storeScene (i);                       // leeres Feld: jetzigen Klang hineinlegen
+    repaint();
+}
+
+void LiveView::mouseDown (const juce::MouseEvent& e)
+{
+    if (juce::JUCEApplicationBase::isStandaloneApp()) grabKeyboardFocus();
+    for (int i = 0; i < live::numScenes; ++i)
+        if (pads[(size_t) i].contains (e.getPosition()))
+        {
+            if (e.mods.isPopupMenu())
+            {
+                selected = i; repaint();
+                juce::PopupMenu m; m.setLookAndFeel (&lnf);
+                const bool used = proc.getScene (i).used;
+                m.addItem (1, "Jetzigen Klang hier speichern"); m.addItem (2, "Umbenennen", used); m.addItem (3, "Leeren", used);
+                m.addItem (4, u8 ("MIDI-Zuordnung l\xc3\xb6schen"), proc.bindings[(size_t) i].load() != 0);
+                m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe = juce::Component::SafePointer<LiveView> (this), i] (int r)
+                {
+                    if (safe == nullptr) return;
+                    if (r == 1) safe->proc.storeScene (i);
+                    if (r == 2) safe->beginRename (i);
+                    if (r == 3) safe->proc.clearScene (i);
+                    if (r == 4) safe->proc.bindings[(size_t) i].store (0);
+                    safe->repaint();
+                });
+            }
+            else if (e.getNumberOfClicks() == 1) press (i);
+            return;
+        }
+    for (int i = 0; i < (int) cells.size(); ++i)
+        if (cells[(size_t) i].contains (e.getPosition()))
+        {
+            const int action = live::numScenes + i;
+            if (learning) proc.learnAction.store (action);
+            else if (action == live::tunerToggle && onTuner) onTuner();
+            else if (action == live::next || action == live::previous)
+            {
+                const int a = proc.getActiveScene(), dir = action == live::next ? 1 : -1;
+                for (int k = 1; k <= live::numScenes; ++k)
+                {
+                    const int t = ((a < 0 ? (dir > 0 ? -1 : 0) : a) + dir * k + 2 * live::numScenes) % live::numScenes;
+                    if (proc.getScene (t).used) { selected = t; proc.selectScene (t); break; }
+                }
+            }
+            repaint();
+        }
+}
+
+void LiveView::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    for (int i = 0; i < live::numScenes; ++i)
+        if (pads[(size_t) i].contains (e.getPosition()) && ! learning) beginRename (i);
+}
+
+bool LiveView::keyPressed (const juce::KeyPress& k)
+{
+    const auto c = k.getTextCharacter();
+    if (c >= '1' && c <= '8') { if (proc.getScene (c - '1').used) press (c - '1'); return true; }
+    if (k == juce::KeyPress::rightKey || k == juce::KeyPress::leftKey)
+    {
+        const int a = juce::jmax (0, proc.getActiveScene()), dir = k == juce::KeyPress::rightKey ? 1 : live::numScenes - 1;
+        for (int t = 1; t <= live::numScenes; ++t)
+            if (const int i = (a + dir * t) % live::numScenes; proc.getScene (i).used) { press (i); break; }
+        return true;
+    }
+    if ((c == 't' || c == 'T') && onTuner) { onTuner(); return true; }
+    return false;
+}
+
+void LiveView::beginRename (int i)
+{
+    if (! proc.getScene (i).used) return;
+    selected = i; renaming = i;
+    nameEditor = std::make_unique<juce::TextEditor>();
+    nameEditor->setFont (lnf.labelFont (30.0f, 0.02f));
+    nameEditor->setJustification (juce::Justification::centred);
+    nameEditor->setInputRestrictions (18);
+    nameEditor->setText (proc.getScene (i).name, false);
+    nameEditor->onReturnKey = [this] { endRename (true); };
+    nameEditor->onEscapeKey = [this] { endRename (false); };
+    addAndMakeVisible (*nameEditor);
+    nameEditor->setBounds (pads[(size_t) i].withSizeKeepingCentre (pads[(size_t) i].getWidth() - 30, 48).translated (0, -8));
+    nameEditor->selectAll();
+    if (isShowing()) nameEditor->grabKeyboardFocus();
+    repaint();
+}
+
+void LiveView::endRename (bool keep)
+{
+    if (nameEditor == nullptr) return;
+    if (keep && renaming >= 0) proc.renameScene (renaming, nameEditor->getText());
+    renaming = -1;
+    // erst nach dem Rückruf löschen, aus dem heraus dies aufgerufen sein kann
+    juce::MessageManager::callAsync ([e = std::shared_ptr<juce::TextEditor> (nameEditor.release())] {});
+    repaint();
+}
+
+void LiveView::timerCallback()
+{
+    const int a = proc.getActiveScene(), learn = proc.learnAction.load(), count = proc.midiCount.load();
+    const bool mod = proc.isSceneModified();
+    bool dirty = a != shownActive || mod != modified || learn != shownLearn;
+    if (a != shownActive && a >= 0) selected = a;
+    if (count != shownCount) { shownCount = count; shownMidi = proc.lastMidi.load(); flash = 10; dirty = true; }
+    if (flash > 0) { --flash; dirty = true; }
+    if (learning && ++blink % 8 == 0) dirty = true;
+    shownActive = a; modified = mod; shownLearn = learn;
+    bool any = false; for (int i = 0; i < live::numScenes; ++i) any |= proc.getScene (i).used;
+    if (starterButton.isVisible() == any) { starterButton.setVisible (! any); dirty = true; }
+    const bool used = proc.getScene (selected).used;
+    renameButton.setEnabled (used); clearButton.setEnabled (used);
+    if (dirty) repaint();
+}
+
+void LiveView::resized()
+{
+    auto a = getLocalBounds().reduced (14, 12);
+    auto foot = a.removeFromBottom (92);
+    a.removeFromBottom (12);
+    constexpr int gap = 12;
+    const int w = (a.getWidth() - 3 * gap) / 4, h = (a.getHeight() - gap) / 2;
+    for (int i = 0; i < live::numScenes; ++i)
+        pads[(size_t) i] = { a.getX() + (i % 4) * (w + gap), a.getY() + (i / 4) * (h + gap), w, h };
+
+    auto row = foot.removeFromTop (34);
+    for (auto* b : { &saveButton, &renameButton, &clearButton, &learnButton })
+    {
+        b->setBounds (row.removeFromLeft (126)); row.removeFromLeft (10);
+    }
+    starterButton.setBounds (row.removeFromLeft (230)); row.removeFromLeft (10);
+    monitor = row;
+    foot.removeFromTop (10);
+    const int cw = (foot.getWidth() - 3 * gap) / 4;
+    for (int i = 0; i < 4; ++i) cells[(size_t) i] = { foot.getX() + i * (cw + gap), foot.getY(), cw, foot.getHeight() };
+}
+
+void LiveView::paintPad (juce::Graphics& g, int i)
+{
+    const auto r = pads[(size_t) i].toFloat();
+    const auto& s = proc.getScene (i);
+    const bool active = proc.getActiveScene() == i, wait = learning && proc.learnAction.load() == i;
+    const auto c = sceneColour[i];
+    if (active)
+    {
+        g.setColour (c.withAlpha (0.20f)); g.fillRoundedRectangle (r.expanded (5.0f), 12.0f);
+        g.setGradientFill (juce::ColourGradient (c.brighter (0.15f), 0, r.getY(), c.darker (0.25f), 0, r.getBottom(), false));
+    }
+    else if (s.used) g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a322b), 0, r.getY(), juce::Colour (0xff221c18), 0, r.getBottom(), false));
+    else             g.setColour (juce::Colour (0xff171310));
+    g.fillRoundedRectangle (r, 9.0f);
+    g.setColour (wait ? gold.withAlpha (blink % 16 < 8 ? 1.0f : 0.3f) : (i == selected ? logo.withAlpha (0.75f) : c.withAlpha (s.used ? 0.55f : 0.15f)));
+    g.drawRoundedRectangle (r.reduced (1.0f), 9.0f, wait || i == selected ? 2.5f : 1.5f);
+
+    const auto text = active ? juce::Colour (0xff1b1410) : (s.used ? logo : logo.withAlpha (0.35f));
+    auto in = r.reduced (14.0f, 10.0f);
+    auto top = in.removeFromTop (30.0f);
+    g.setColour (active ? text : c.withAlpha (s.used ? 1.0f : 0.4f));
+    g.setFont (lnf.labelFont (28.0f, 0.0f));
+    g.drawText (juce::String (i + 1), top, juce::Justification::centredLeft);
+    g.setColour (text.withMultipliedAlpha (0.75f));
+    g.setFont (lnf.labelFont (14.0f, 0.12f));
+    const int b = proc.bindings[(size_t) i].load();
+    g.drawText (b != 0 ? live::Binding::text (b) : juce::String(), top, juce::Justification::centredRight);
+
+    auto bottom = in.removeFromBottom (42.0f);
+    if (renaming != i)
+    {
+        g.setColour (text);
+        g.setFont (lnf.labelFont (s.used ? 40.0f : 20.0f, 0.03f));
+        g.drawFittedText (wait ? "JETZT TRETEN" : (s.used ? upper (s.name) : juce::String ("LEER")), in.toNearestInt(), juce::Justification::centred, 1, 0.5f);
+    }
+    g.setColour (text.withMultipliedAlpha (0.9f));
+    g.setFont (lnf.labelFontRegular (15.5f));
+    const auto line = s.used ? proc.sceneModules (i).joinIntoString (u8 (" \xc2\xb7 ")) : u8 ("Antippen: jetzigen Klang hier ablegen");
+    g.drawFittedText (line, bottom.toNearestInt(), juce::Justification::centredBottom, 2, 0.85f);
+    if (active && modified)
+    {
+        g.setColour (juce::Colour (0xff1b1410)); g.setFont (lnf.labelFont (12.0f, 0.12f));
+        g.drawText (u8 ("GE\xc3\x84NDERT"), top.translated (34.0f, 2.0f), juce::Justification::centredLeft);
+    }
+}
+
+void LiveView::paint (juce::Graphics& g)
+{
+    g.setColour (juce::Colour (0xff0f0c0a));
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
+    for (int i = 0; i < live::numScenes; ++i) paintPad (g, i);
+
+    static const char* const names[] = { "N\xc3\x84" "CHSTE SZENE", "VORIGE SZENE", "STIMMGER\xc3\x84T", "WAH-PEDAL" };
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto r = cells[(size_t) i].toFloat();
+        const int action = live::numScenes + i;
+        const bool wait = learning && proc.learnAction.load() == action;
+        g.setColour (juce::Colour (0xff2a231e)); g.fillRoundedRectangle (r, 7.0f);
+        g.setColour (wait ? gold.withAlpha (blink % 16 < 8 ? 1.0f : 0.3f) : gold.withAlpha (0.35f)); g.drawRoundedRectangle (r.reduced (0.7f), 7.0f, wait ? 2.5f : 1.2f);
+        g.setColour (logo.withAlpha (0.9f)); g.setFont (lnf.labelFont (15.0f, 0.12f));
+        g.drawText (wait ? (action == live::wahPedal ? u8 ("JETZT PEDAL BEWEGEN") : juce::String ("JETZT TRETEN")) : u8 (names[i]), r.reduced (14.0f, 0), juce::Justification::centredLeft);
+        g.setColour (gold.withAlpha (0.8f)); g.setFont (lnf.labelFont (13.0f, 0.1f));
+        g.drawText (live::Binding::text (proc.bindings[(size_t) action].load()), r.reduced (14.0f, 0), juce::Justification::centredRight);
+    }
+    // MIDI-Anzeige
+    const auto m = monitor.toFloat();
+    VintageLookAndFeel::drawJewel (g, juce::Rectangle<float> (16.0f, 16.0f).withCentre ({ m.getRight() - 12.0f, m.getCentreY() }), lampGreen, flash > 0);
+    g.setColour (logo.withAlpha (0.55f)); g.setFont (lnf.labelFont (12.0f, 0.1f));
+    const auto t = learning ? u8 ("FELD ANTIPPEN, DANN FUSSSCHALTER TRETEN")
+                 : shownCount > 0 ? "MIDI " + live::Binding::text (shownMidi) : juce::String ("NOCH KEIN MIDI EMPFANGEN");
+    g.drawText (t, m.withTrimmedRight (30.0f), juce::Justification::centredRight);
+}
