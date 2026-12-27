@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "TunerPanel.h"
 #include "Scenes.h"
+#include "SceneLevel.h"
 
 // Der Kanalzug verkettet die Klangbild-Plugins als Module. Der Kalibrator steht immer vorn,
 // alle anderen Kacheln – feste Module und vier frei belegbare Pedal-Steckplätze – lassen sich
@@ -74,6 +75,13 @@ public:
     void renameScene (int index, const juce::String& name);
     void selectScene (int index);                                    // wirkt am nächsten Blockanfang
     void makeStarterScenes();                                        // vier Vorschläge aus dem jetzigen Klang
+    void setSceneBoost (int index, float db);                        // Zuschlag einer Szene (z. B. Solo +3 dB); ändert ihren Ausgangspegel mit
+    void levelScenes();                                              // alle Szenen gleich laut machen (läuft im Hintergrund)
+    void undoLeveling();
+    bool canUndoLeveling() const { return ! levelUndo.empty(); }
+    struct LevelReport { int version = 0; int scenes = 0; double biggest = 0, lowered = 0; int tooQuiet = -1; } levelReport;
+    live::PhraseRecorder recorder;                                   // die zuletzt gespielten Takte
+    live::Leveler leveler { *this };
     const live::Scene& getScene (int index) const { return scenes[(size_t) index]; }
     int getActiveScene() const { return activeScene.load(); }        // -1 = keine
     bool isSceneModified();                                          // seit dem Aufrufen etwas verstellt?
@@ -135,6 +143,8 @@ private:
     juce::RangedAudioParameter* pWahParam = nullptr;
     std::array<int, 128> lastCc {};
     void compileScenes();
+    void setSceneOut (int index, float db);
+    std::map<int, float> levelUndo;                                  // Ausgangspegel vor dem Angleichen
     void applyScene (int index);                                     // Audio-Thread
     void handleMidi (const juce::MidiBuffer&);                       // Audio-Thread
     void trigger (int action, int value);                            // Audio-Thread

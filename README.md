@@ -70,6 +70,10 @@ Pedaltypen, Reihenfolge, Ausgangspegel). Umgeschaltet wird ohne Pause und ohne K
 
 - **Speichern:** leeres Feld antippen – der jetzige Klang liegt darin. Später: Feld wählen → *SPEICHERN*. Steht *GEÄNDERT* im Feld,
   hast du seit dem Aufrufen etwas verstellt. *VIER VORSCHLÄGE ANLEGEN* macht aus deinem Klang Clean, Crunch, Solo und Fläche.
+- **Gleich laut machen:** Spiel ein paar Takte, dann *LAUTSTÄRKE ANGLEICHEN*. Der Kanalzug spielt deine letzten Takte unhörbar durch jede
+  Szene, misst die Lautheit und stellt den Ausgang jeder Szene passend ein. Die gerade aktive Szene ist das Maß. Hast du noch nichts
+  gespielt, nimmt er eine eingebaute Testgitarre. 20 s lang lässt sich das Ergebnis mit *RÜCKGÄNGIG* zurücknehmen.
+- **Zuschlag:** Mit – und + bekommt die gewählte Szene bis zu 6 dB mehr oder weniger, z. B. +3 dB fürs Solo. Das Angleichen behält ihn bei.
 - **Fußschalter:** Programmwechsel 1–8 rufen sofort die Szenen 1–8 auf. Andere Schalter: *MIDI LERNEN* → Feld antippen → Schalter treten.
   Auch lernbar: nächste/vorige Szene, Stimmgerät, Wah-Pedal (ab Werk CC 11). Der Schalter muss als *Taster* arbeiten
   (beim Treten 127, beim Loslassen 0).

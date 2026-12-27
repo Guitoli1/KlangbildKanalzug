@@ -10,6 +10,7 @@ juce::String upper (const juce::String& s)
 {
     return s.toUpperCase().replace (u8 ("\xc3\xa4"), u8 ("\xc3\x84")).replace (u8 ("\xc3\xb6"), u8 ("\xc3\x96")).replace (u8 ("\xc3\xbc"), u8 ("\xc3\x9c"));
 }
+juce::String boostText (float db) { return (db > 0 ? juce::String ("+") : db < 0 ? u8 ("\xe2\x80\x93") : juce::String()) + juce::String (std::abs (db), 0) + " dB"; }
 const juce::Colour sceneColour[live::numScenes] = {
     juce::Colour (0xff8cc4ec), juce::Colour (0xffe9a04a), juce::Colour (0xffe8553a), juce::Colour (0xff9bd67a),
     juce::Colour (0xffe58fb0), juce::Colour (0xffd9c75a), juce::Colour (0xffb49ae6), juce::Colour (0xff6fd0c0) };
@@ -30,6 +31,15 @@ LiveView::LiveView (KanalzugAudioProcessor& p, VintageLookAndFeel& l) : proc (p)
     setup (clearButton, "LEEREN", u8 ("Das gew\xc3\xa4hlte Feld leeren"), [this] { endRename (false); proc.clearScene (selected); repaint(); });
     setup (learnButton, "MIDI LERNEN", u8 ("Feld antippen, dann den Fu\xc3\x9fschalter treten"), [this] { setLearning (! learning); });
     setup (starterButton, u8 ("VIER VORSCHL\xc3\x84GE ANLEGEN"), u8 ("Clean, Crunch, Solo und Fl\xc3\xa4" "che aus deinem jetzigen Klang"), [this] { proc.makeStarterScenes(); proc.selectScene (0); repaint(); });
+    setup (levelButton, u8 ("LAUTST\xc3\x84RKE ANGLEICHEN"), u8 ("Alle Szenen gleich laut machen. Spiel vorher ein paar Takte, dann wird mit deinem eigenen Spiel gemessen"), [this]
+    {
+        if (reportTime > 0 && proc.canUndoLeveling()) { proc.undoLeveling(); reportTime = 0; }
+        else if (! proc.leveler.isRunning()) proc.levelScenes();
+        repaint();
+    });
+    setup (lessButton, u8 ("\xe2\x80\x93"), u8 ("Zuschlag der gew\xc3\xa4hlten Szene: leiser"), [this] { proc.setSceneBoost (selected, proc.getScene (selected).boost - 1.0f); repaint(); });
+    setup (moreButton, "+", u8 ("Zuschlag der gew\xc3\xa4hlten Szene: lauter, z. B. f\xc3\xbcrs Solo"), [this] { proc.setSceneBoost (selected, proc.getScene (selected).boost + 1.0f); repaint(); });
+    shownReport = proc.levelReport.version;
     setWantsKeyboardFocus (true);
 }
 
@@ -174,6 +184,28 @@ void LiveView::timerCallback()
     if (starterButton.isVisible() == any) { starterButton.setVisible (! any); dirty = true; }
     const bool used = proc.getScene (selected).used;
     renameButton.setEnabled (used); clearButton.setEnabled (used);
+    lessButton.setEnabled (used); moreButton.setEnabled (used);
+    for (auto* b : { &levelButton, &lessButton, &moreButton })
+        if (b->isVisible() != any) { b->setVisible (any); dirty = true; }
+
+    // Stand des Angleichens
+    const bool running = proc.leveler.isRunning();
+    if (const int s = running ? proc.leveler.currentScene() : -2; s != shownLevelScene) { shownLevelScene = s; dirty = true; }
+    if (proc.levelReport.version != shownReport)
+    {
+        shownReport = proc.levelReport.version; reportTime = 30 * 20;
+        const auto& r = proc.levelReport;
+        auto db1 = [] (double v) { return juce::String (std::abs (v), 1).replaceCharacter ('.', ',') + " dB"; };
+        report = juce::String (r.scenes) + (r.scenes == 1 ? " SZENE" : " SZENEN") + " ANGEGLICHEN";
+        if (r.lowered > 0.05)     report << u8 (" \xc2\xb7 ALLE \xe2\x80\x93") << db1 (r.lowered);
+        if (r.tooQuiet >= 0)      report << u8 (" \xc2\xb7 SZENE ") << (r.tooQuiet + 1) << " BLEIBT LEISER";
+        else if (r.lowered < 0.05) report << u8 (" \xc2\xb7 BIS ") << db1 (r.biggest);
+        if (r.scenes == 0) report = u8 ("KEIN TON GEMESSEN \xc2\xb7 AMP GELADEN?");
+        dirty = true;
+    }
+    if (reportTime > 0 && (--reportTime == 0 || ! proc.canUndoLeveling())) { reportTime = 0; dirty = true; }
+    levelButton.setButtonText (running ? u8 ("MISST \xe2\x80\xa6") : reportTime > 0 ? u8 ("R\xc3\x9c" "CKG\xc3\x84NGIG") : u8 ("LAUTST\xc3\x84RKE ANGLEICHEN"));
+    levelButton.setEnabled (! running);
     if (dirty) repaint();
 }
 
@@ -190,9 +222,13 @@ void LiveView::resized()
     auto row = foot.removeFromTop (34);
     for (auto* b : { &saveButton, &renameButton, &clearButton, &learnButton })
     {
-        b->setBounds (row.removeFromLeft (126)); row.removeFromLeft (10);
+        b->setBounds (row.removeFromLeft (112)); row.removeFromLeft (8);
     }
-    starterButton.setBounds (row.removeFromLeft (230)); row.removeFromLeft (10);
+    row.removeFromLeft (10);
+    starterButton.setBounds (row.withWidth (230));
+    levelButton.setBounds (row.removeFromLeft (196)); row.removeFromLeft (10);
+    lessButton.setBounds (row.removeFromLeft (34)); boostArea = row.removeFromLeft (92);
+    moreButton.setBounds (row.removeFromLeft (34)); row.removeFromLeft (10);
     monitor = row;
     foot.removeFromTop (10);
     const int cw = (foot.getWidth() - 3 * gap) / 4;
@@ -225,7 +261,9 @@ void LiveView::paintPad (juce::Graphics& g, int i)
     g.setColour (text.withMultipliedAlpha (0.75f));
     g.setFont (lnf.labelFont (14.0f, 0.12f));
     const int b = proc.bindings[(size_t) i].load();
-    g.drawText (b != 0 ? live::Binding::text (b) : juce::String(), top, juce::Justification::centredRight);
+    juce::String tag = b != 0 ? live::Binding::text (b) : juce::String();
+    if (s.used && s.boost != 0) tag = boostText (s.boost) + (tag.isEmpty() ? juce::String() : u8 (" \xc2\xb7 ") + tag);
+    g.drawText (tag, top, juce::Justification::centredRight);
 
     auto bottom = in.removeFromBottom (42.0f);
     if (renaming != i)
@@ -264,11 +302,23 @@ void LiveView::paint (juce::Graphics& g)
         g.setColour (gold.withAlpha (0.8f)); g.setFont (lnf.labelFont (13.0f, 0.1f));
         g.drawText (live::Binding::text (proc.bindings[(size_t) action].load()), r.reduced (14.0f, 0), juce::Justification::centredRight);
     }
+    if (moreButton.isVisible())
+    {
+        const auto& s = proc.getScene (selected);
+        auto r = boostArea.toFloat();
+        g.setColour (logo.withAlpha (0.55f)); g.setFont (lnf.labelFont (10.5f, 0.12f));
+        g.drawText ("ZUSCHLAG", r.removeFromTop (14.0f), juce::Justification::centred);
+        g.setColour (s.boost != 0 ? gold : logo.withAlpha (0.8f)); g.setFont (lnf.labelFont (16.0f, 0.05f));
+        g.drawText (s.used ? boostText (s.boost) : juce::String(), r, juce::Justification::centred);
+    }
     // MIDI-Anzeige
     const auto m = monitor.toFloat();
     VintageLookAndFeel::drawJewel (g, juce::Rectangle<float> (16.0f, 16.0f).withCentre ({ m.getRight() - 12.0f, m.getCentreY() }), lampGreen, flash > 0);
     g.setColour (logo.withAlpha (0.55f)); g.setFont (lnf.labelFont (12.0f, 0.1f));
-    const auto t = learning ? u8 ("FELD ANTIPPEN, DANN FUSSSCHALTER TRETEN")
+    const int ls = proc.leveler.isRunning() ? proc.leveler.currentScene() : -1;
+    const auto t = ls >= 0 ? "SZENE " + juce::String (ls + 1) + (proc.leveler.usedOwnPlaying() ? " MIT DEINEM SPIEL" : " MIT TESTGITARRE")
+                 : reportTime > 0 ? report
+                 : learning ? u8 ("FELD ANTIPPEN, DANN FUSSSCHALTER TRETEN")
                  : shownCount > 0 ? "MIDI " + live::Binding::text (shownMidi) : juce::String ("NOCH KEIN MIDI EMPFANGEN");
     g.drawText (t, m.withTrimmedRight (30.0f), juce::Justification::centredRight);
 }

@@ -31,10 +31,12 @@ private:
     VintageLookAndFeel& lnf;
     std::array<juce::Rectangle<int>, live::numScenes> pads;
     std::array<juce::Rectangle<int>, live::numActions - live::numScenes> cells;    // weiter, zurück, Stimmgerät, Wah-Pedal
-    juce::Rectangle<int> monitor;
-    juce::TextButton saveButton, renameButton, clearButton, learnButton, starterButton;
+    juce::Rectangle<int> monitor, boostArea;
+    juce::TextButton saveButton, renameButton, clearButton, learnButton, starterButton, levelButton, lessButton, moreButton;
     std::unique_ptr<juce::TextEditor> nameEditor;
     int selected = 0, renaming = -1, shownActive = -2, shownMidi = 0, shownCount = 0, shownLearn = -2, flash = 0, blink = 0;
+    int shownLevelScene = -2, shownReport = 0, reportTime = 0;
+    juce::String report;
     bool learning = false, modified = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LiveView)

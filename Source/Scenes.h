@@ -37,6 +37,7 @@ struct Scene
     bool used = false;
     juce::String name;
     juce::String order;
+    float boost = 0;                            // gewollter Zuschlag in dB, z. B. fürs Solo (steckt schon in „out“)
     std::map<juce::String, float> values;      // "main/on_drive", "drive/tone", "s1.wah/pedal" …
 };
 

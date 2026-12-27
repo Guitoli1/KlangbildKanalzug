@@ -161,6 +161,26 @@ KanalzugAudioProcessor::KanalzugAudioProcessor()
     lastCc.fill (0);
     setOrder (defaultOrder());
     activeOrder = orderPacked.load();
+    leveler.onDone = [this] (const std::array<live::Measured, 8>& m)
+    {
+        std::array<float, 8> boost {};
+        for (int i = 0; i < live::numScenes; ++i) boost[(size_t) i] = scenes[(size_t) i].boost;
+        const auto plan = live::planLevels (m, boost, activeScene.load(), -24.0, 12.0);
+        levelUndo.clear();
+        levelReport = { levelReport.version + 1, 0, 0, plan.lowered, -1 };
+        for (int i = 0; i < live::numScenes; ++i)
+        {
+            if (! m[(size_t) i].ok || ! scenes[(size_t) i].used) continue;
+            const auto it = scenes[(size_t) i].values.find ("main/out");
+            if (it == scenes[(size_t) i].values.end()) continue;
+            levelUndo[i] = it->second;
+            ++levelReport.scenes;
+            if (const double d = plan.out[(size_t) i] - it->second; std::abs (d) > std::abs (levelReport.biggest)) levelReport.biggest = d;
+            if (plan.missing[(size_t) i] > 1.0 && (levelReport.tooQuiet < 0 || plan.missing[(size_t) i] > plan.missing[(size_t) levelReport.tooQuiet])) levelReport.tooQuiet = i;
+            setSceneOut (i, plan.out[(size_t) i]);
+        }
+        compileScenes();
+    };
     startTimerHz (4);
 }
 
@@ -261,6 +281,7 @@ void KanalzugAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     vuCoef = (float) (1.0 - std::exp (-1.0 / (0.01 * sr)));
     vuStateL = vuStateR = 0;
     tunerTap.prepare (sr);
+    recorder.prepare (sr);
     lastWah = pWah->load();
     sceneParamReset.store (true);
     for (auto& l : lines) { l.buf.setSize (2, juce::nextPowerOfTwo (maxBlock + (int) (0.1 * sr))); l.buf.clear(); l.pos = 0; }
@@ -567,6 +588,7 @@ void KanalzugAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
     juce::AudioBuffer<float> stereo (buffer.getArrayOfWritePointers(), 2, n);
     tunerTap.feed (stereo.getReadPointer (0), stereo.getReadPointer (1), n);
+    recorder.feed (stereo.getReadPointer (0), stereo.getReadPointer (1), n);
     if (dry.getNumSamples() < n)
         dry.setSize (2, n, false, false, true);
     if (tailBuf.getNumSamples() < n)
@@ -768,6 +790,7 @@ std::map<juce::String, juce::RangedAudioParameter*> KanalzugAudioProcessor::scen
 void KanalzugAudioProcessor::storeScene (int index, const juce::String& name)
 {
     auto& s = scenes[(size_t) index];
+    levelUndo.erase (index);
     s.values.clear();
     for (auto& [key, p] : sceneParameters (nullptr))
         s.values[key] = p->convertFrom0to1 (p->getValue());
@@ -783,8 +806,43 @@ void KanalzugAudioProcessor::storeScene (int index, const juce::String& name)
     sceneParamReset.store (true);
 }
 
+// Ausgangspegel einer gespeicherten Szene ändern; ist sie gerade aktiv, hört man es sofort
+void KanalzugAudioProcessor::setSceneOut (int index, float db)
+{
+    scenes[(size_t) index].values["main/out"] = db;
+    if (activeScene.load() == index)
+        if (auto* p = apvts.getParameter ("out")) p->setValueNotifyingHost (p->convertTo0to1 (db));
+}
+
+void KanalzugAudioProcessor::setSceneBoost (int index, float db)
+{
+    auto& s = scenes[(size_t) index];
+    db = juce::jlimit (-6.0f, 6.0f, db);
+    const auto it = s.values.find ("main/out");
+    if (! s.used || it == s.values.end()) return;
+    setSceneOut (index, juce::jlimit (-24.0f, 12.0f, it->second + db - s.boost));
+    s.boost = db;
+    levelUndo.clear();
+    compileScenes();
+}
+
+void KanalzugAudioProcessor::levelScenes()
+{
+    for (auto& s : scenes)
+        if (s.used) { leveler.start(); return; }
+}
+
+void KanalzugAudioProcessor::undoLeveling()
+{
+    for (auto& [i, db] : levelUndo)
+        if (scenes[(size_t) i].used) setSceneOut (i, db);
+    levelUndo.clear();
+    compileScenes();
+}
+
 void KanalzugAudioProcessor::clearScene (int index)
 {
+    levelUndo.erase (index);
     scenes[(size_t) index] = {};
     compileScenes();
     if (activeScene.load() == index) activeScene.store (-1);
@@ -899,6 +957,7 @@ void KanalzugAudioProcessor::makeStarterScenes()
     on (opto, false); on (drive, true); setM (dr, "drive", 35); setM (dr, "level", 0); setM (ra, "s_mix", 12);
     storeScene (1, "Crunch");
     setM (dr, "drive", 65); setM (dr, "level", 0); setM (ra, "e_on", 1); setM (ra, "e_mix", 22); out (juce::jmin (12.0f, baseOut + 3.0f));
+    scenes[2].boost = 3.0f;
     storeScene (2, "Solo");
     on (drive, false); on (opto, true); out (baseOut); pedal (3, 11, true); slots[3].inst[11]->setCurrentProgram (3); setM (ra, "s_mix", 40); setM (ra, "e_mix", 30);
     storeScene (3, juce::String (juce::CharPointer_UTF8 ("Fl\xc3\xa4" "che")));
@@ -978,6 +1037,7 @@ void KanalzugAudioProcessor::saveScenes (juce::XmlElement& root) const
         const auto& s = scenes[(size_t) i];
         if (! s.used) continue;
         auto* c = e->createNewChildElement ("Scene");
+        if (s.boost != 0) c->setAttribute ("boost", s.boost);
         c->setAttribute ("index", i); c->setAttribute ("name", s.name); c->setAttribute ("order", s.order);
         juce::String t;
         for (auto& [key, v] : s.values) t << key << "=" << juce::String (v, 5) << ";";
@@ -988,6 +1048,7 @@ void KanalzugAudioProcessor::saveScenes (juce::XmlElement& root) const
 void KanalzugAudioProcessor::loadScenes (const juce::XmlElement& root)
 {
     scenes = {};
+    levelUndo.clear();
     int active = -1;
     if (auto* e = root.getChildByName ("Scenes"))
     {
@@ -1001,6 +1062,7 @@ void KanalzugAudioProcessor::loadScenes (const juce::XmlElement& root)
             if (! juce::isPositiveAndBelow (i, live::numScenes)) continue;
             auto& s = scenes[(size_t) i];
             s.used = true; s.name = c->getStringAttribute ("name"); s.order = c->getStringAttribute ("order");
+            s.boost = juce::jlimit (-6.0f, 6.0f, (float) c->getDoubleAttribute ("boost", 0.0));
             for (const auto& pair : juce::StringArray::fromTokens (c->getAllSubText(), ";", ""))
                 if (pair.contains ("="))
                     s.values[pair.upToFirstOccurrenceOf ("=", false, false).trim()] = pair.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
