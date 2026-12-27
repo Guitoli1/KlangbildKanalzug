@@ -162,6 +162,7 @@ void DuoAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     init (smBlend, pBlend->load() * 0.01f);
     init (smOut, juce::Decibels::decibelsToGain (pOut->load()));
 
+    rest = {};
     gateEnv = 0; gateGain = 1; gateHold = 0; gateIsOpen = true;
     vuCoef = (float) (1.0 - std::exp (-1.0 / (0.01 * sr)));
     vuStateL = vuStateR = 0;
@@ -176,7 +177,6 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         return;
 
     smIn.setTargetValue (juce::Decibels::decibelsToGain (pIn->load()));
-    smBlend.setTargetValue (pBlend->load() * 0.01f);
     smOut.setTargetValue (juce::Decibels::decibelsToGain (pOut->load()));
     const bool stereoMode = pMode->load() > 0.5f && outCh > 1;
     const bool normalize = pNorm->load() > 0.5f;
@@ -199,6 +199,25 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const int latA = sa ? sa->getLatency() : 0, latB = sb ? sb->getLatency() : 0;
     const int target = juce::jmax (latA, latB);
 
+    // Unhörbares Modell schlafen legen. Wird es wieder gebraucht, läuft es 0,2 s still mit
+    // (bis es seine Vorgeschichte kennt) und wird erst dann eingeblendet.
+    const float wantBlend = pBlend->load() * 0.01f;
+    bool warming = false;
+    for (int s = 0; s < 2; ++s)
+    {
+        auto& z = rest[(size_t) s];
+        const bool wanted = s == 0 ? wantBlend < 0.9995f : wantBlend > 0.0005f;
+        if (wanted || smBlend.isSmoothing() || keepAwake[(size_t) s].load (std::memory_order_relaxed))
+        {
+            if (z.asleep) { z.asleep = false; z.warm = (s == 0 ? sa : sb) != nullptr ? (int) (0.2 * sr) : 0; }
+            z.idle = 0;
+        }
+        else if ((z.idle = juce::jmin (z.idle + total, (int) (2.0 * sr))) >= (int) (2.0 * sr)) z.asleep = true;
+        if (wanted && z.warm > 0) warming = true;
+        z.warm = juce::jmax (0, z.warm - total);
+    }
+    if (! warming) smBlend.setTargetValue (wantBlend);
+
     auto normGain = [&] (NamSlot* s) { return (normalize && s && s->hasLoudness) ? (float) juce::Decibels::decibelsToGain (normTargetDb - s->loudnessDb) : 1.0f; };
     smA.setTargetValue (juce::Decibels::decibelsToGain (pLevelA->load()) * normGain (sa));
     smB.setTargetValue (juce::Decibels::decibelsToGain (pLevelB->load()) * normGain (sb) * phaseB);
@@ -215,8 +234,10 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             inD[(size_t) i] = (double) (x * smIn.getNextValue());
         }
 
-        if (sa) sa->process (inD.data(), outA.data(), n); else std::copy (inD.begin(), inD.begin() + n, outA.begin());
-        if (sb) sb->process (inD.data(), outB.data(), n); else std::copy (inD.begin(), inD.begin() + n, outB.begin());
+        if (rest[0].asleep) std::fill (outA.begin(), outA.begin() + n, 0.0);
+        else if (sa) sa->process (inD.data(), outA.data(), n); else std::copy (inD.begin(), inD.begin() + n, outA.begin());
+        if (rest[1].asleep) std::fill (outB.begin(), outB.begin() + n, 0.0);
+        else if (sb) sb->process (inD.data(), outB.data(), n); else std::copy (inD.begin(), inD.begin() + n, outB.begin());
 
         for (int i = 0; i < n; ++i)
         {

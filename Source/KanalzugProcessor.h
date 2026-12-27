@@ -93,6 +93,37 @@ private:
     static bool isValid (const Order&);
     void processItem (int item, juce::AudioBuffer<float>&, int n);
 
+    // Ein Modul in der Kette. Echo, Hall und Freeze klingen nach dem Ausschalten aus: Dann bekommt das Modul
+    // Stille, läuft aber weiter, bis nichts mehr zu hören ist – und wird danach geleert.
+    struct Runner
+    {
+        juce::SmoothedValue<float> mix;
+        bool tailing = false;                                        // Audio-Thread
+        int quiet = 0, tailAge = 0;
+        float tailGain = 1.0f;
+        std::atomic<int> cleaning { 0 };                             // 0 = bereit, 1 = bitte leeren, 2 = wird geleert (Message-Thread)
+        void prepare (double rate, bool on);
+    };
+    struct TailInfo { bool rings = false; double maxSeconds = 0; };  // danach wird der Rest ausgeblendet
+    static TailInfo tailInfo (int item, int type);
+    void renderTail (juce::AudioProcessor&, Runner&, TailInfo, juce::AudioBuffer<float>& target, int n);
+    void rampTailGain (Runner&, juce::AudioBuffer<float>&, int n, bool down);
+    void cleanIfNeeded (juce::AudioProcessor*, Runner&);             // Message-Thread
+
+    // Gleichbleibende Verzögerung: Jeder Platz hält so viel frei, wie das langsamste Modul braucht, das eine Szene dort nutzt
+    struct Line
+    {
+        juce::AudioBuffer<float> buf { 2, 8192 };
+        int pos = 0;
+        void push (const juce::AudioBuffer<float>&, int n);
+        void read (juce::AudioBuffer<float>& dst, int n, int delay) const;   // delay 0 = der gerade geschriebene Block
+    };
+    std::array<Line, numItems> lines;
+    std::array<std::atomic<int>, numItems> reserveWanted {};
+    std::array<int, numItems> reserve {};                            // Audio-Thread
+    void updateLatency();
+    int latencyOf (int item, int type) const;
+
     // Szenen
     std::array<live::Scene, live::numScenes> scenes;
     std::array<live::Compiled, live::numScenes> compiled;
@@ -117,7 +148,7 @@ private:
     struct Fx
     {
         std::unique_ptr<juce::AudioProcessor> processor;
-        juce::SmoothedValue<float> mix;
+        Runner run;
     };
     std::array<Fx, numFixed> fixedFx;
 
@@ -125,8 +156,8 @@ private:
     {
         std::array<std::unique_ptr<juce::AudioProcessor>, numSlotTypes> inst;
         std::array<std::atomic<bool>, numSlotTypes> ready {};
+        std::array<Runner, numSlotTypes> run;
         int activeType = -1;                 // Audio-Thread
-        juce::SmoothedValue<float> mix;
     };
     std::array<Slot, numSlots> slots;
 
@@ -137,7 +168,7 @@ private:
     juce::CriticalSection prepareLock;
     bool prepared = false;
 
-    juce::AudioBuffer<float> dry;
+    juce::AudioBuffer<float> dry, tailBuf;
     juce::MidiBuffer midi;
     std::atomic<float>* pOut = nullptr;
     std::atomic<float>* pWah = nullptr;

@@ -45,6 +45,13 @@ wird mit dem Song bzw. Preset gespeichert.
 
 - Mit dem Kippschalter unter jedem Modul wird es an- oder ausgeschaltet. Ausgeschaltete Module
   kosten keine Rechenleistung; beim Umschalten wird kurz übergeblendet (kein Knacken).
+- **Echo und Hall klingen aus:** Schaltest du Raum oder Analog-Delay aus – per Schalter oder Szene –, läuft der Nachklang
+  weiter, während der neue Klang schon spielt (höchstens 10 s, dann wird er ausgeblendet). Eine gehaltene Fläche des
+  Schwell blendet in 2 s aus. Danach wird das Modul geleert; beim Wiedereinschalten kommt kein alter Rest.
+- **Gleichbleibende Verzögerung:** In Logic bleibt die Verzögerung in allen Szenen gleich. Nutzt eine Szene den Schwell, sind es
+  überall 3 ms. Das eigene Programm für die Bühne rechnet ohne diesen Ausgleich, also immer so schnell wie möglich.
+- **Duo spart Rechenleistung:** Steht *A / B* ganz auf einer Seite, schläft das andere Profil nach 2 s – außer eine Szene braucht es.
+- **Harmonie** steht am besten hinter Amp und Box, aber vor dem Raum (z. B. Pedal 3): Verzerrung stört die Erkennung nicht, Hall schon.
 - Standardmäßig an: Kalibrator, Duo, Box, Raum. Aus: Gate, Pedale, Drive, Opto, EQ.
 - **Ein Sound = ein Preset:** Über das Preset-Menü von Logic („Speichern unter …“) wird der komplette
   Kanalzug inklusive Reihenfolge, Pedalen, NAM-Profilen und IRs gespeichert.

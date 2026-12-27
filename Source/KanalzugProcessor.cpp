@@ -187,6 +187,7 @@ juce::AudioProcessor* KanalzugAudioProcessor::ensureSlotInstance (int slot, int 
         p->setPlayConfigDetails (2, 2, sr, maxBlock);
         if (prepared)
             p->prepareToPlay (sr, maxBlock);
+        s.run[(size_t) type].prepare (sr, false);
         s.inst[(size_t) type] = std::move (p);
         s.ready[(size_t) type].store (true, std::memory_order_release);
     }
@@ -230,13 +231,13 @@ void KanalzugAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     sr = sampleRate;
     maxBlock = juce::jmax (32, samplesPerBlock);
     dry.setSize (2, maxBlock);
+    tailBuf.setSize (2, maxBlock);
     for (int i = 0; i < numFixed; ++i)
     {
         auto& f = fixedFx[(size_t) i];
         f.processor->setPlayConfigDetails (2, 2, sr, maxBlock);
         f.processor->prepareToPlay (sr, maxBlock);
-        f.mix.reset (sr, 0.02);
-        f.mix.setCurrentAndTargetValue (isItemOn (i) ? 1.0f : 0.0f);
+        f.run.prepare (sr, isItemOn (i));
     }
     for (int s = 0; s < numSlots; ++s)
     {
@@ -248,8 +249,8 @@ void KanalzugAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
                 p->prepareToPlay (sr, maxBlock);
             }
         sl2.activeType = slotType (numFixed + s);
-        sl2.mix.reset (sr, 0.02);
-        sl2.mix.setCurrentAndTargetValue (isItemOn (numFixed + s) ? 1.0f : 0.0f);
+        for (int t = 0; t < numSlotTypes; ++t)
+            sl2.run[(size_t) t].prepare (sr, t == sl2.activeType && isItemOn (numFixed + s));
     }
     prepared = true;
     activeOrder = orderPacked.load();
@@ -262,7 +263,9 @@ void KanalzugAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     tunerTap.prepare (sr);
     lastWah = pWah->load();
     sceneParamReset.store (true);
+    for (auto& l : lines) { l.buf.setSize (2, juce::nextPowerOfTwo (maxBlock + (int) (0.1 * sr))); l.buf.clear(); l.pos = 0; }
     timerCallback();
+    for (int i = 0; i < numItems; ++i) reserve[(size_t) i] = reserveWanted[(size_t) i].load();
 }
 
 void KanalzugAudioProcessor::releaseResources()
@@ -283,74 +286,259 @@ void KanalzugAudioProcessor::timerCallback()
     if (const auto now = orderText (getOrder()); apvts.state.getProperty ("order").toString() != now)
         apvts.state.setProperty ("order", now, nullptr);
 
-    int latency = 0;
-    for (int i = 0; i < numFixed; ++i)
-        if (isItemOn (i))
-            latency += fixedFx[(size_t) i].processor->getLatencySamples();
-    for (int s = 0; s < numSlots; ++s)
-        if (isItemOn (numFixed + s))
-            if (auto* p = slots[(size_t) s].inst[(size_t) slotType (numFixed + s)].get())
-                latency += p->getLatencySamples();
-    if (latency != getLatencySamples())
-        setLatencySamples (latency);
+    // Ausgeklungene Module leeren, damit beim nächsten Einschalten kein alter Rest zu hören ist
+    {
+        const juce::ScopedLock sl (prepareLock);
+        cleanIfNeeded (fixedFx[raum].processor.get(), fixedFx[raum].run);
+        for (auto& s : slots)
+            for (int t = 0; t < numSlotTypes; ++t)
+                cleanIfNeeded (s.inst[(size_t) t].get(), s.run[(size_t) t]);
+    }
+    updateLatency();
+}
+
+int KanalzugAudioProcessor::latencyOf (int item, int type) const
+{
+    const auto* p = isSlot (item) ? slots[(size_t) (item - numFixed)].inst[(size_t) juce::jlimit (0, numSlotTypes - 1, type)].get()
+                                  : fixedFx[(size_t) item].processor.get();
+    return p != nullptr ? p->getLatencySamples() : 0;
+}
+
+void KanalzugAudioProcessor::updateLatency()
+{
+    // Auf der Bühne (eigenes Programm) zählt die kürzeste Verzögerung – ausgleichen muss sie dort niemand
+    const bool constant = wrapperType != wrapperType_Standalone;
+    int total = 0;
+    for (int item = 0; item < numItems; ++item)
+    {
+        const int now = latencyOf (item, slotType (item));
+        // sehr kleine Werte (Drive, Fuzz: 0,1 ms) immer freihalten, dann ändert ein Schalter nie die Gesamtzeit
+        int need = isItemOn (item) || (constant && now <= 16) ? now : 0;
+        if (constant)
+            for (auto& s : scenes)
+            {
+                if (! s.used) continue;
+                const auto on = s.values.find ("main/" + onParamID (item));
+                if (on == s.values.end() || on->second < 0.5f) continue;
+                const auto ty = isSlot (item) ? s.values.find ("main/" + typeParamID (item)) : s.values.end();
+                need = juce::jmax (need, latencyOf (item, ty != s.values.end() ? juce::roundToInt (ty->second) : 0));
+            }
+        total += need;
+        reserveWanted[(size_t) item].store (constant ? juce::jmin (need, (int) (0.09 * sr)) : 0);
+    }
+    if (total != getLatencySamples())
+        setLatencySamples (total);
+
+    // Beide Amps im Duo wach halten, wenn eine Szene sie braucht – sonst darf der unhörbare schlafen
+    bool a = false, b = false;
+    for (auto& s : scenes)
+    {
+        if (! s.used) continue;
+        const auto on = s.values.find ("main/on_duo"), bl = s.values.find ("duo/blend");
+        if (on == s.values.end() || on->second < 0.5f || bl == s.values.end()) continue;
+        a = a || bl->second < 99.95f; b = b || bl->second > 0.05f;
+    }
+    if (auto* d = dynamic_cast<DuoAudioProcessor*> (fixedFx[duo].processor.get())) { d->keepAwake[0].store (a); d->keepAwake[1].store (b); }
+}
+
+//==============================================================================
+void KanalzugAudioProcessor::Runner::prepare (double rate, bool on)
+{
+    mix.reset (rate, 0.02);
+    mix.setCurrentAndTargetValue (on ? 1.0f : 0.0f);
+    tailing = false; quiet = tailAge = 0; tailGain = 1.0f;
+    cleaning.store (0);
+}
+
+KanalzugAudioProcessor::TailInfo KanalzugAudioProcessor::tailInfo (int item, int type)
+{
+    if (item == raum || (isSlot (item) && type == 7)) return { true, 10.0 };    // Raum, Analog-Delay (auch wenn es sich aufschaukelt)
+    if (isSlot (item) && type == 11)                  return { true, 0.0 };     // Schwell: gehaltene Fläche gleich ausblenden
+    return {};
+}
+
+void KanalzugAudioProcessor::Line::push (const juce::AudioBuffer<float>& src, int n)
+{
+    const int size = buf.getNumSamples(), first = juce::jmin (n, size - pos);
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        buf.copyFrom (ch, pos, src, ch, 0, first);
+        if (first < n) buf.copyFrom (ch, 0, src, ch, first, n - first);
+    }
+    pos = (pos + n) % size;
+}
+
+void KanalzugAudioProcessor::Line::read (juce::AudioBuffer<float>& dst, int n, int delay) const
+{
+    const int size = buf.getNumSamples(), from = (pos - n - delay + 2 * size) % size, first = juce::jmin (n, size - from);
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        dst.copyFrom (ch, 0, buf, ch, from, first);
+        if (first < n) dst.copyFrom (ch, first, buf, ch, 0, n - first);
+    }
+}
+
+// Lautstärke des Nachklangs: über der Höchstdauer in 2 s ausblenden, beim Wiedereinschalten rasch zurück
+void KanalzugAudioProcessor::rampTailGain (Runner& r, juce::AudioBuffer<float>& b, int n, bool down)
+{
+    if (! down && r.tailGain >= 1.0f) return;
+    const float step = (float) (down ? -1.0 / (2.0 * sr) : 1.0 / (0.02 * sr));
+    for (int i = 0; i < n; ++i)
+    {
+        r.tailGain = juce::jlimit (0.0f, 1.0f, r.tailGain + step);
+        for (int ch = 0; ch < 2; ++ch) b.getWritePointer (ch)[i] *= r.tailGain;
+    }
+}
+
+// Das Modul bekommt Stille, sein Nachklang kommt zum Signal dazu
+void KanalzugAudioProcessor::renderTail (juce::AudioProcessor& p, Runner& r, TailInfo info, juce::AudioBuffer<float>& target, int n)
+{
+    juce::AudioBuffer<float> t (tailBuf.getArrayOfWritePointers(), 2, n);
+    t.clear(); midi.clear();
+    p.setPlayHead (getPlayHead());
+    p.processBlock (t, midi);
+    r.tailAge += n;
+    rampTailGain (r, t, n, r.tailAge > (int) (info.maxSeconds * sr));
+    for (int ch = 0; ch < 2; ++ch) target.addFrom (ch, 0, t, ch, 0, n);
+
+    // fertig, wenn länger als der größte Echo-Abstand nichts mehr kam
+    r.quiet = t.getMagnitude (0, n) > 6.0e-5f ? 0 : r.quiet + n;
+    if (r.quiet > (int) (2.2 * sr) || r.tailGain <= 0.0f)
+    {
+        r.tailing = false;
+        r.cleaning.store (1);
+    }
+}
+
+void KanalzugAudioProcessor::cleanIfNeeded (juce::AudioProcessor* p, Runner& r)
+{
+    int expected = 1;
+    if (p == nullptr || ! prepared || ! r.cleaning.compare_exchange_strong (expected, 2)) return;
+    p->prepareToPlay (sr, maxBlock);
+    r.cleaning.store (0);
 }
 
 void KanalzugAudioProcessor::processItem (int item, juce::AudioBuffer<float>& stereo, int n)
 {
+    // Der Platz verzögert immer um dieselbe Zeit (hold): mit Modul um den Rest, ohne Modul ganz
+    const int hold = reserve[(size_t) item];
+    auto& line = lines[(size_t) item];
+    if (hold > 0) line.push (stereo, n);
+
     juce::AudioProcessor* p = nullptr;
-    juce::SmoothedValue<float>* mix = nullptr;
+    Runner* r = nullptr;
     bool wantOn = isItemOn (item);
+    int type = -1;
 
     if (isSlot (item))
     {
         auto& s = slots[(size_t) (item - numFixed)];
         const int want = slotType (item);
+        const bool known = juce::isPositiveAndBelow (s.activeType, numSlotTypes);
         if (want != s.activeType)
         {
             // Pedaltyp gewechselt: altes Pedal ausblenden, dann das neue einblenden
-            if (s.mix.getCurrentValue() <= 0.0f && ! s.mix.isSmoothing()
-                && s.ready[(size_t) want].load (std::memory_order_acquire))
+            const bool silent = ! known || (s.run[(size_t) s.activeType].mix.getCurrentValue() <= 0.0f && ! s.run[(size_t) s.activeType].mix.isSmoothing());
+            if (silent && s.ready[(size_t) want].load (std::memory_order_acquire))
                 s.activeType = want;
             else
                 wantOn = false;
         }
-        if (! juce::isPositiveAndBelow (s.activeType, numSlotTypes) || ! s.ready[(size_t) s.activeType].load (std::memory_order_acquire))
-            return;
-        p = s.inst[(size_t) s.activeType].get();
-        mix = &s.mix;
+        type = s.activeType;
+        if (juce::isPositiveAndBelow (type, numSlotTypes) && s.ready[(size_t) type].load (std::memory_order_acquire))
+        {
+            p = s.inst[(size_t) type].get();
+            r = &s.run[(size_t) type];
+        }
     }
     else
     {
         p = fixedFx[(size_t) item].processor.get();
-        mix = &fixedFx[(size_t) item].mix;
+        r = &fixedFx[(size_t) item].run;
     }
 
-    p->setPlayHead (getPlayHead());
-    mix->setTargetValue (wantOn ? 1.0f : 0.0f);
-
-    if (! mix->isSmoothing())
+    const auto info = tailInfo (item, type);
+    if (p == nullptr)
     {
-        if (mix->getCurrentValue() < 0.5f)
-            return;                             // Modul aus: wird gar nicht gerechnet
-        midi.clear();
-        p->processBlock (stereo, midi);
-        return;
+        if (hold > 0) line.read (stereo, n, hold);
     }
-
-    // Beim Ein-/Ausschalten kurz überblenden, damit nichts knackt
-    for (int ch = 0; ch < 2; ++ch)
-        dry.copyFrom (ch, 0, stereo, ch, 0, n);
-    midi.clear();
-    p->processBlock (stereo, midi);
-    for (int i = 0; i < n; ++i)
+    else
     {
-        const float g = mix->getNextValue();
-        for (int ch = 0; ch < 2; ++ch)
+        // Soll ein Modul wieder an, das gerade geleert wird, wartet es die paar Millisekunden ab
+        if (wantOn && r->cleaning.load() != 0)
         {
-            float* d = stereo.getWritePointer (ch);
-            const float x = dry.getSample (ch, i);
-            d[i] = x + g * (d[i] - x);
+            int expected = 1;
+            if (! r->cleaning.compare_exchange_strong (expected, 0) && expected == 2) wantOn = false;
         }
+        p->setPlayHead (getPlayHead());
+        r->mix.setTargetValue (wantOn ? 1.0f : 0.0f);
+        const int extra = juce::jmax (0, hold - p->getLatencySamples());
+        midi.clear();
+
+        if (! r->mix.isSmoothing())
+        {
+            if (r->mix.getCurrentValue() < 0.5f)
+            {
+                if (hold > 0) line.read (stereo, n, hold);
+                if (r->tailing) renderTail (*p, *r, info, stereo, n);      // sonst: Modul aus, wird gar nicht gerechnet
+            }
+            else
+            {
+                if (extra > 0) line.read (stereo, n, extra); else if (hold > 0) line.read (stereo, n, 0);
+                p->processBlock (stereo, midi);
+                rampTailGain (*r, stereo, n, false);
+            }
+        }
+        else
+        {
+            // Beim Ein-/Ausschalten kurz überblenden, damit nichts knackt
+            if (hold > 0) { line.read (dry, n, hold); line.read (stereo, n, extra); }
+            else for (int ch = 0; ch < 2; ++ch) dry.copyFrom (ch, 0, stereo, ch, 0, n);
+
+            if (info.rings)
+            {
+                // Module mit Nachklang: nur ihren Eingang blenden
+                r->tailing = false;
+                auto g = r->mix;
+                for (int i = 0; i < n; ++i)
+                {
+                    const float k = g.getNextValue();
+                    for (int ch = 0; ch < 2; ++ch) stereo.getWritePointer (ch)[i] *= k;
+                }
+                p->processBlock (stereo, midi);
+                rampTailGain (*r, stereo, n, false);
+                for (int i = 0; i < n; ++i)
+                {
+                    const float k = 1.0f - r->mix.getNextValue();
+                    for (int ch = 0; ch < 2; ++ch) stereo.getWritePointer (ch)[i] += k * dry.getSample (ch, i);
+                }
+                if (! r->mix.isSmoothing() && r->mix.getCurrentValue() < 0.5f) { r->tailing = true; r->quiet = r->tailAge = 0; }
+            }
+            else
+            {
+                p->processBlock (stereo, midi);
+                for (int i = 0; i < n; ++i)
+                {
+                    const float g = r->mix.getNextValue();
+                    for (int ch = 0; ch < 2; ++ch)
+                    {
+                        float* d = stereo.getWritePointer (ch);
+                        const float x = dry.getSample (ch, i);
+                        d[i] = x + g * (d[i] - x);
+                    }
+                }
+                if (isSlot (item) && ! r->mix.isSmoothing() && r->mix.getCurrentValue() < 0.5f) r->cleaning.store (1);
+            }
+        }
+    }
+
+    // Im Steckplatz klingt vielleicht noch das Pedal der vorigen Szene aus
+    if (isSlot (item))
+    {
+        auto& s = slots[(size_t) (item - numFixed)];
+        for (int t = 0; t < numSlotTypes; ++t)
+            if (t != s.activeType && s.run[(size_t) t].tailing && s.ready[(size_t) t].load (std::memory_order_acquire))
+                renderTail (*s.inst[(size_t) t], s.run[(size_t) t], tailInfo (item, t), stereo, n);
     }
 }
 
@@ -381,14 +569,19 @@ void KanalzugAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     tunerTap.feed (stereo.getReadPointer (0), stereo.getReadPointer (1), n);
     if (dry.getNumSamples() < n)
         dry.setSize (2, n, false, false, true);
+    if (tailBuf.getNumSamples() < n)
+        tailBuf.setSize (2, n, false, false, true);
 
     // Reihenfolge umstecken: kurz ausblenden, im stillen Moment umschalten, wieder einblenden
     const auto wantOrder = orderPacked.load();
-    if (wantOrder != activeOrder)
+    bool newReserve = false;
+    for (int i = 0; i < numItems; ++i) newReserve = newReserve || reserve[(size_t) i] != reserveWanted[(size_t) i].load (std::memory_order_relaxed);
+    if (wantOrder != activeOrder || newReserve)
     {
         if (! smSwap.isSmoothing() && smSwap.getCurrentValue() <= 0.0f)
         {
             activeOrder = wantOrder;
+            for (int i = 0; i < numItems; ++i) reserve[(size_t) i] = reserveWanted[(size_t) i].load();
             smSwap.setTargetValue (1.0f);
         }
         else

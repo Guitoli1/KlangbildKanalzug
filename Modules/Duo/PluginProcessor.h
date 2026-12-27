@@ -45,6 +45,9 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<float> vuL { 0 }, vuR { 0 }, meterL { 0 }, meterR { 0 };
     std::atomic<bool> gateOpen { false };
+    // Ein Modell, das der Mischregler ganz ausblendet, schläft nach 2 s und spart seine Rechenleistung.
+    // keepAwake verhindert das (der Kanalzug setzt es, wenn eine Szene dieses Modell braucht).
+    std::array<std::atomic<bool>, 2> keepAwake {};
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -61,6 +64,8 @@ private:
     std::atomic<float>* pPhaseB = nullptr; std::atomic<float>* pNorm = nullptr;
     std::atomic<float>* pOut = nullptr;
 
+    struct Sleep { bool asleep = false; int idle = 0, warm = 0; };
+    std::array<Sleep, 2> rest;                     // Audio-Thread
     juce::SmoothedValue<float> smIn, smA, smB, smBlend, smOut;
 
     // Arbeitspuffer (double, weil NAM mit double rechnet)
