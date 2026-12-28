@@ -33,6 +33,7 @@ public:
     virtual juce::StringArray sortNames() const = 0;                 // erster Eintrag = nach Name
     virtual int defaultSort() const { return 0; }
     virtual void prepareSort (std::vector<CollectionItem>&, int mode, const juce::File& current) = 0;   // key setzen
+    virtual void sortChosen (int) {}                                 // vor jedem Sortieren, auch bei „Name“
     virtual bool accepts (const juce::File&) const = 0;
     virtual juce::String filePattern() const = 0;
     virtual bool isFavourite (const juce::File&) const = 0;
@@ -41,8 +42,9 @@ public:
     virtual juce::String emptyText() const = 0;
     virtual juce::String mapHint() const { return {}; }              // steht unter der Karte in der Mitte
 
-    // Zielklang (nur Boxen): Auswahl, Kurve und Verrechnung mit dem Amp
+    // Zielklang: Auswahl, Kurve und Verrechnung mit dem Amp davor oder daneben
     virtual juce::StringArray targetNames() const { return {}; }
+    virtual bool targetVisible() const { return true; }              // Auswahl nur zeigen, wenn sie gerade etwas bewirkt
     virtual int getTarget() const { return 0; }
     virtual void setTarget (int) {}
     virtual const irtools::Curve* targetCurve() const { return nullptr; }

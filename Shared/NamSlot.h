@@ -17,13 +17,21 @@ namespace iplug { constexpr double PI = 3.14159265358979323846; }
 class NamSlot
 {
 public:
+    NamSlot() = default;
+    virtual ~NamSlot() = default;
+
     // Lädt eine .nam-Datei. Gibt im Fehlerfall nullptr zurück und füllt error.
     static std::unique_ptr<NamSlot> load (const juce::File& file, double hostRate, int maxBlock, juce::String& error)
+    {
+        return load ([&file] { return nam::get_dsp (std::filesystem::path (file.getFullPathName().toStdString())); }, file, hostRate, maxBlock, error);
+    }
+
+    static std::unique_ptr<NamSlot> load (const std::function<std::unique_ptr<nam::DSP>()>& make, const juce::File& file, double hostRate, int maxBlock, juce::String& error)
     {
         auto slot = std::make_unique<NamSlot>();
         try
         {
-            slot->model = nam::get_dsp (std::filesystem::path (file.getFullPathName().toStdString()));
+            slot->model = make();
         }
         catch (const std::exception& e)
         {
@@ -51,7 +59,7 @@ public:
         return slot;
     }
 
-    void prepare (double hostRate, int maxBlock)
+    virtual void prepare (double hostRate, int maxBlock)
     {
         const bool arbitrary = model->SupportsArbitrarySampleRate();
         const double renderRate = arbitrary ? hostRate : modelRate;
@@ -74,7 +82,7 @@ public:
     }
 
     // in/out: Mono, n <= maxBlock
-    void process (double* in, double* out, int n)
+    virtual void process (double* in, double* out, int n)
     {
         if (resample)
         {
@@ -90,8 +98,12 @@ public:
         }
     }
 
-    int getLatency() const { return latency; }
-    bool isResampling() const { return resample; }
+    virtual int getLatency() const { return latency; }
+    virtual bool isResampling() const { return resample; }
+
+    // Nur bei einer Gain-Reihe von Belang (GainSeries.h)
+    virtual void setGain (float) {}                 // 0 … 1, Audio-Thread
+    virtual int numSteps() const { return 0; }
 
     juce::File file;
     juce::String name;

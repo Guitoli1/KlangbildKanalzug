@@ -101,6 +101,7 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
 
     liveView.onBrowse = [this] (int scene, int item) { browseForScene (scene, item); };
     boxSource.ampFile = [this] { return proc.ampInUse(); };
+    ampSource.partnerFile = [this] { return browseItem == KanalzugAudioProcessor::duo ? juce::File (proc.loadedFile (browseItem, 1 - browseSlot)) : juce::File(); };
     boxSource.measureAmp = [this] (const juce::File& f) { proc.measureAmp (f); };
     collection.onLoad = [this] (const juce::File& f)
     {
@@ -110,11 +111,15 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
         bool ok = false;
         if (auto* d = dynamic_cast<DuoAudioProcessor*> (m)) ok = load (*d);
         if (auto* b = dynamic_cast<BoxAudioProcessor*> (m)) ok = load (*b);
+        if (auto* d = dynamic_cast<DuoAudioProcessor*> (m); d != nullptr && ok && ampSource.searchesPartner())
+            d->apvts.getParameter ("phase_b")->setValueNotifyingHost (ampSource.flipFor (f) ? 1.0f : 0.0f);
         proc.noteLoadedFiles();
         return ok;
     };
     collection.onClose = [this] (bool accepted)
     {
+        if (auto* d = dynamic_cast<DuoAudioProcessor*> (proc.getItemProcessor (browseItem)); d != nullptr && ! accepted)
+            d->apvts.getParameter ("phase_b")->setValueNotifyingHost (phaseBefore);
         if (accepted && browseScene >= 0 && proc.getActiveScene() == browseScene) proc.storeScene (browseScene);
         browseScene = -1;
         liveView.repaint();
@@ -154,6 +159,8 @@ void KanalzugAudioProcessorEditor::openCollection()
 {
     browseSlot = proc.audibleSlot (browseItem);
     const auto path = proc.loadedFile (browseItem, browseSlot);
+    if (auto* d = dynamic_cast<DuoAudioProcessor*> (proc.getItemProcessor (browseItem))) phaseBefore = d->apvts.getParameter ("phase_b")->getValue();
+    ampSource.partnerName = browseSlot == 0 ? "B" : "A";
     const auto name = juce::String (browseItem == KanalzugAudioProcessor::duo ? "AMP" : "BOX") + u8 (" F\xc3\x9c" "R SZENE ") + juce::String (browseScene + 1);
     collection.setBounds (contentArea());
     collection.show (browseItem == KanalzugAudioProcessor::duo ? (kb::CollectionSource&) ampSource : (kb::CollectionSource&) boxSource, name, path);

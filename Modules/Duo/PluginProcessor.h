@@ -1,7 +1,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
-#include "NamSlot.h"
+#include "GainSeries.h"
 #include "SwapFade.h"
 
 class DuoAudioProcessor : public juce::AudioProcessor
@@ -39,8 +39,9 @@ public:
     bool loadModel (int slot, const juce::File& file, juce::String& error);
     void clearModel (int slot);
 
-    struct SlotInfo { bool loaded = false; juce::String name, details, error; juce::File file; };
+    struct SlotInfo { bool loaded = false; juce::String name, details, error; juce::File file; int steps = 0; };   // steps > 0: Gain-Reihe
     SlotInfo getSlotInfo (int slot) const;
+    bool hasGain (int slot) const { return gainSteps[(size_t) slot].load() > 1; }
     std::atomic<int> modelVersion { 0 };   // ändert sich, wenn ein Modell geladen/entfernt wurde
 
     juce::AudioProcessorValueTreeState apvts;
@@ -64,6 +65,8 @@ private:
     std::atomic<float>* pBlend = nullptr; std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pPhaseB = nullptr; std::atomic<float>* pNorm = nullptr;
     std::atomic<float>* pOut = nullptr;
+    std::array<std::atomic<float>*, 2> pGain {};
+    std::array<std::atomic<int>, 2> gainSteps {};
 
     struct Sleep { bool asleep = false; int idle = 0, warm = 0; };
     std::array<Sleep, 2> rest;                     // Audio-Thread

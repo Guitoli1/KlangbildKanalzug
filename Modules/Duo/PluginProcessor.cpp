@@ -32,6 +32,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout DuoAudioProcessor::createLay
     l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "phase_b", 1 }, "Phase B umkehren", false));
     l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "normalize", 1 }, "Lautheit angleichen", true));
     l.add (std::make_unique<APF> (juce::ParameterID { "out", 1 }, "Ausgang", juce::NormalisableRange<float> (-24.0f, 12.0f, 0.01f), 0.0f, dbAttr()));
+    // wirken nur bei Gain-Reihen aus Klangbild Kompass
+    for (auto [id, name] : { std::pair { "gain_a", "Gain A" }, { "gain_b", "Gain B" } })
+        l.add (std::make_unique<APF> (juce::ParameterID { id, 1 }, name, juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f,
+            Attr().withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v)) + " %"; })
+                  .withValueFromStringFunction ([] (const juce::String& s) { return s.getFloatValue(); })));
     return l;
 }
 
@@ -45,6 +50,7 @@ DuoAudioProcessor::DuoAudioProcessor()
     pBlend = apvts.getRawParameterValue ("blend");     pMode = apvts.getRawParameterValue ("mode");
     pPhaseB = apvts.getRawParameterValue ("phase_b");  pNorm = apvts.getRawParameterValue ("normalize");
     pOut = apvts.getRawParameterValue ("out");
+    pGain = { apvts.getRawParameterValue ("gain_a"), apvts.getRawParameterValue ("gain_b") };
 }
 
 DuoAudioProcessor::~DuoAudioProcessor()
@@ -65,7 +71,7 @@ bool DuoAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
 //==============================================================================
 bool DuoAudioProcessor::loadModel (int s, const juce::File& file, juce::String& error)
 {
-    auto fresh = NamSlot::load (file, sr, maxBlock, error);
+    auto fresh = gainrun::loadAmp (file, sr, maxBlock, error);
     {
         const juce::ScopedLock il (infoLock);
         slotErrors[(size_t) s] = fresh ? juce::String() : error;
@@ -78,6 +84,7 @@ bool DuoAudioProcessor::loadModel (int s, const juce::File& file, juce::String& 
 
     {
         const juce::SpinLock::ScopedLockType lock (slotLock);
+        gainSteps[(size_t) s] = fresh->numSteps();
         std::swap (slots[(size_t) s], fresh);
     }
     swapFade[(size_t) s].changed();
@@ -95,6 +102,7 @@ void DuoAudioProcessor::clearModel (int s)
     {
         const juce::SpinLock::ScopedLockType lock (slotLock);
         std::swap (slots[(size_t) s], old);
+        gainSteps[(size_t) s] = 0;
     }
     if (old != nullptr) swapFade[(size_t) s].changed();
     old.reset();
@@ -116,10 +124,11 @@ DuoAudioProcessor::SlotInfo DuoAudioProcessor::getSlotInfo (int s) const
         info.loaded = true;
         info.name = slot->name;
         info.file = slot->file;
-        info.details = juce::String (slot->modelRate / 1000.0, 1) + " kHz";
+        info.steps = slot->numSteps();
+        info.details = (info.steps > 0 ? "Gain-Reihe, " + juce::String (info.steps) + juce::String (juce::CharPointer_UTF8 (" Stufen \xc2\xb7 ")) : juce::String()) + juce::String (slot->modelRate / 1000.0, 1) + " kHz";
         if (slot->isResampling())
             info.details << juce::String (juce::CharPointer_UTF8 (" (umgerechnet)"));
-        if (slot->hasLoudness)
+        if (slot->hasLoudness && info.steps == 0)
             info.details << juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 Lautheit ")) << juce::String (slot->loudnessDb, 1) << " dB";
     }
     const juce::ScopedLock il (infoLock);
@@ -202,6 +211,8 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const juce::ScopeGuard unlock { [&] { if (locked) slotLock.exit(); } };
     NamSlot* sa = locked ? slots[0].get() : nullptr;
     NamSlot* sb = locked ? slots[1].get() : nullptr;
+    if (sa) sa->setGain (pGain[0]->load() * 0.01f);
+    if (sb) sb->setGain (pGain[1]->load() * 0.01f);
     const bool swappedA = swapFade[0].begin(), swappedB = swapFade[1].begin();
     const int latA = sa ? sa->getLatency() : 0, latB = sb ? sb->getLatency() : 0;
     const int target = juce::jmax (latA, latB);

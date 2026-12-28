@@ -78,6 +78,7 @@ private:
     kb::IrSource boxSource { *irLibrary };
     kb::Collection collection { lnf };
     int browseScene = -1, browseItem = 0, browseSlot = 0, browseWait = 0;
+    float phaseBefore = 0;
     void browseForScene (int scene, int item);
     void openCollection();
     void setLiveMode (bool);

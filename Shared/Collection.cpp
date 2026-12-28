@@ -47,7 +47,7 @@ Collection::Collection (VintageLookAndFeel& l) : lnf (l)
 
     sortBox.onChange = [this] { updateRows(); list.scrollToEnsureRowIsOnscreen (0); };
     addAndMakeVisible (sortBox);
-    targetBox.setTooltip (u ("Wonach „Passt zum Amp“ sucht"));
+    targetBox.setTooltip ("Welcher Zielklang gesucht wird");
     targetBox.onChange = [this]
     {
         if (source == nullptr) return;
@@ -96,7 +96,8 @@ void Collection::show (CollectionSource& s, const juce::String& t, const juce::F
     targetBox.clear (juce::dontSendNotification);
     targetBox.addItemList (s.targetNames(), 1);
     targetBox.setSelectedId (s.getTarget() + 1, juce::dontSendNotification);
-    targetBox.setVisible (targetBox.getNumItems() > 0);
+    s.sortChosen (s.defaultSort());
+    targetBox.setVisible (targetBox.getNumItems() > 0 && s.targetVisible());
     resized();
     setVisible (true);
     toFront (false);
@@ -152,7 +153,10 @@ void Collection::updateRows()
     }
     std::sort (rows.begin(), rows.end(), [] (const CollectionItem& a, const CollectionItem& b)
                { const int c = a.name.compareNatural (b.name); return c != 0 ? c < 0 : a.file.getFullPathName() < b.file.getFullPathName(); });
-    if (const int mode = sortBox.getSelectedId() - 1; mode > 0)
+    const int mode = sortBox.getSelectedId() - 1;
+    source->sortChosen (mode);
+    if (const bool v = targetBox.getNumItems() > 0 && source->targetVisible(); v != targetBox.isVisible()) { targetBox.setVisible (v); resized(); }
+    if (mode > 0)
     {
         source->prepareSort (rows, mode, current);
         std::stable_sort (rows.begin(), rows.end(), [] (const CollectionItem& a, const CollectionItem& b)

@@ -37,6 +37,10 @@ wird mit dem Song bzw. Preset gespeichert.
 
   ![Box-Karte](docs/karte.png)
 
+- **Echter Gain-Regler:** Lade im Duo eine Gain-Reihe aus Klangbild Kompass (`.kbgain`), dann fahren *Gain A* und *Gain B* stufenlos durch
+  mehrere Aufnahmen desselben Amps. Jede Szene merkt sich ihre eigene Stellung, also zum Beispiel ein Amp für Strophe, Refrain und Solo.
+- **Partner für A / B:** Ist im Duo der andere Kanal belegt, zeigt die Karte auf Wunsch zuerst die Profile, die ihn am besten ergänzen
+  (*Ausgewogen*, *Mehr Klarheit*, *Mehr Druck*), und dreht bei Bedarf gleich die Phase.
 - **Mikrofon bewegen:** Lade in der Box eine Mikrofonfahrt aus Klangbild Atlas (`.kbmic`), dann stellt der Regler *Mikrofon* die Position ein. Jede Szene
   merkt sich ihre eigene Stellung.
 - **NAM-Pedal:** Das Profil gilt je Steckplatz, nicht je Szene. An/Aus und Regler merkt sich jede Szene.

@@ -44,7 +44,7 @@ private:
     VintageLookAndFeel lnf;
 
     std::vector<std::unique_ptr<Knob>> knobs;
-    Knob *inKnob = nullptr, *gateKnob = nullptr, *levelA = nullptr, *levelB = nullptr, *blendKnob = nullptr, *outKnob = nullptr;
+    Knob *inKnob = nullptr, *gateKnob = nullptr, *levelA = nullptr, *levelB = nullptr, *gainA = nullptr, *gainB = nullptr, *blendKnob = nullptr, *outKnob = nullptr;
     juce::ToggleButton modeSwitch, phaseSwitch, normSwitch;
     std::vector<std::unique_ptr<ButtonAttachment>> buttonAttachments;
     std::array<juce::TextButton, 2> loadButtons, clearButtons;
@@ -53,6 +53,7 @@ private:
     kb::NamSource source { *library, "ordner" };
     kb::Collection collection { lnf };
     int browsing = 0;
+    float phaseBefore = 0;                         // Phase B beim Öffnen der Sammlung, fürs Abbrechen
 
     VuMeter vuLeft { lnf, "L" }, vuRight { lnf, "R" };
 

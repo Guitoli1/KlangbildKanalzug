@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include "NamAnalysis.h"
+#include "GainSeries.h"
 
 namespace kompass
 {
@@ -26,6 +27,17 @@ inline Cache::Item measureFile (const juce::File& f, const std::function<bool()>
     Cache::Item it;
     if (Cache::get().find (f, it)) return it;
     it.broken = true;
+    if (gainrun::isSeriesFile (f))                   // Gain-Reihe: bringt ihre Messwerte mit, gezeigt wird die mittlere Stufe
+    {
+        gainrun::Series s;
+        if (gainrun::Series::load (f, s))
+        {
+            it.broken = false; it.m = s.steps[(size_t) s.middle()].m;
+            it.gear = "Gain-Reihe, " + juce::String ((int) s.steps.size()) + " Stufen";
+        }
+        Cache::get().add (f, it);
+        return it;
+    }
     try
     {
         const auto json = nam::validate_nam_file (std::filesystem::path (f.getFullPathName().toStdString()));
@@ -49,6 +61,28 @@ inline Cache::Item measureFile (const juce::File& f, const std::function<bool()>
     return it;
 }
 
+// Eine Stufe für eine Gain-Reihe holen: „Pfad.nam“ oder „Pfad.kbgain|Nummer“
+inline bool readStep (const juce::String& origin, gainrun::Step& out)
+{
+    const juce::File f (origin.upToFirstOccurrenceOf ("|", false, false));
+    if (! f.existsAsFile()) return false;
+    if (gainrun::isSeriesFile (f))
+    {
+        gainrun::Series s;
+        const int i = origin.fromFirstOccurrenceOf ("|", false, false).getIntValue();
+        if (! gainrun::Series::load (f, s) || ! juce::isPositiveAndBelow (i, (int) s.steps.size())) return false;
+        out = std::move (s.steps[(size_t) i]);
+        return true;
+    }
+    const auto it = measureFile (f);
+    if (it.broken) return false;
+    juce::MemoryBlock mb;
+    if (! f.loadFileAsData (mb)) return false;
+    out.name = f.getFileNameWithoutExtension(); out.origin = origin; out.m = it.m;
+    out.json.assign (static_cast<const char*> (mb.getData()), mb.getSize());
+    return true;
+}
+
 //==============================================================================
 class Library : private juce::Thread
 {
@@ -57,7 +91,7 @@ public:
     Library() : juce::Thread ("Klangbild Kompass Bibliothek") {}
     ~Library() override { stopThread (10000); }
 
-    static bool isNamFile (const juce::File& f) { return f.hasFileExtension ("nam"); }
+    static bool isNamFile (const juce::File& f) { return f.hasFileExtension ("nam") || gainrun::isSeriesFile (f); }
 
     void scan (const juce::File& dir)
     {

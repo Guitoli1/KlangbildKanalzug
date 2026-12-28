@@ -2,6 +2,7 @@
 
 #include "Collection.h"
 #include "NamLibrary.h"
+#include "AmpPartner.h"
 
 namespace kb
 {
@@ -15,6 +16,17 @@ class NamSource : public CollectionSource
 public:
     NamSource (kompass::Library& l, const char* key, bool isPedal = false) : lib (l), folderKey (key), pedal (isPedal) {}
 
+    // Partnersuche für zwei Amps nebeneinander: der Amp im anderen Kanal und ob der eigene Kanal noch leer ist
+    std::function<juce::File()> partnerFile;
+    std::function<bool()> ownIsEmpty;
+    juce::String partnerName { "A" };                                // Name des anderen Kanals
+    bool searchesPartner() const { return partnerKnown && mode == partnerMode; }
+    bool flipFor (const juce::File& f)                               // muss Kanal B dafür gedreht werden?
+    {
+        kompass::Cache::Item it;
+        return partnerKnown && kompass::Cache::get().find (f, it) && ! it.broken && partner::rate (partnerData, it.m, goal, false).flip;
+    }
+
     juce::File getRoot() const override { return lib.getRoot(); }
     void setRoot (const juce::File& f) override
     {
@@ -25,13 +37,14 @@ public:
     void open() override
     {
         kompass::hidden().reload();
+        updatePartner();
         if (lib.getRoot() != juce::File()) return;
         kompass::settings().reload();
         auto p = kompass::settings().getValue (folderKey);
         if (p.isEmpty()) p = kompass::settings().getValue ("ordner");             // Pedale: solange kein eigener Ordner gewählt ist
         if (const juce::File f (p); p.isNotEmpty() && f.isDirectory()) lib.scan (f);
     }
-    int version() override { return lib.version.load() * 2 + (lib.isScanning() ? 1 : 0); }
+    int version() override { return (lib.version.load() * 64 + goalVersion) * 2 + (lib.isScanning() ? 1 : 0); }
     juce::String state (int shown) const override
     {
         if (lib.getRoot() == juce::File()) return juce::String::fromUTF8 ("Noch kein Ordner gewählt");
@@ -49,6 +62,7 @@ public:
         hiddenCount = 0;
         for (auto& e : lib.snapshot())
         {
+            if (pedal && gainrun::isSeriesFile (e->file)) continue;
             if (kompass::hidden().has (e->file)) { ++hiddenCount; continue; }
             CollectionItem i;
             i.file = e->file; i.name = e->name; i.measured = e->measured; i.broken = e->broken;
@@ -66,22 +80,37 @@ public:
     }
     juce::StringArray sortNames() const override
     {
-        return { "Name", "Clean zuerst", "High-Gain zuerst", "Dunkel zuerst", "Hell zuerst", "Dynamisch zuerst", juce::String::fromUTF8 ("Ähnlich wie jetzt") };
+        juce::StringArray a { "Name", "Clean zuerst", "High-Gain zuerst", "Dunkel zuerst", "Hell zuerst", "Dynamisch zuerst", juce::String::fromUTF8 ("Ähnlich wie jetzt") };
+        if (partnerKnown) a.add (juce::String::fromUTF8 ("Partner für ") + partnerName);
+        return a;
     }
-    void prepareSort (std::vector<CollectionItem>& v, int mode, const juce::File& current) override
+    int defaultSort() const override { return partnerKnown && ownIsEmpty && ownIsEmpty() ? partnerMode : 0; }
+    void sortChosen (int m) override { mode = m; }
+    juce::StringArray targetNames() const override { return partnerKnown ? juce::StringArray { "Ausgewogen", "Mehr Klarheit", "Mehr Druck" } : juce::StringArray(); }
+    bool targetVisible() const override { return searchesPartner(); }
+    int getTarget() const override { return goal; }
+    void setTarget (int t) override { goal = juce::jlimit (0, (int) partner::numGoals - 1, t); goalVersion = (goalVersion + 1) & 63; }
+    const irtools::Curve* targetCurve() const override { return searchesPartner() ? &partner::target (goal, partnerData.cab > 0.5f) : nullptr; }
+    irtools::Curve shownCurve (const CollectionItem& i) const override
     {
+        const auto it = searchesPartner() ? measured.find (i.file.getFullPathName()) : measured.end();
+        return it != measured.end() ? partner::rate (partnerData, it->second->m, goal, false).curve : i.curve;
+    }
+    void prepareSort (std::vector<CollectionItem>& v, int m0, const juce::File& current) override
+    {
+        if (searchesPartner()) { rankPartners (v); return; }
         const auto now = measured.find (current.getFullPathName());
         for (auto& i : v)
         {
             const auto it = measured.find (i.file.getFullPathName());
             if (it == measured.end()) continue;
             const auto& m = it->second->m;
-            i.key = mode == 1 ? m.gain : mode == 2 ? -m.gain : mode == 3 ? m.bright : mode == 4 ? -m.bright : mode == 5 ? -m.dynamics
+            i.key = m0 == 1 ? m.gain : m0 == 2 ? -m.gain : m0 == 3 ? m.bright : m0 == 4 ? -m.bright : m0 == 5 ? -m.dynamics
                   : now != measured.end() ? kompass::distance (m, now->second->m) : 0.0f;
         }
     }
-    bool accepts (const juce::File& f) const override { return kompass::Library::isNamFile (f); }
-    juce::String filePattern() const override { return "*.nam"; }
+    bool accepts (const juce::File& f) const override { return kompass::Library::isNamFile (f) && ! (pedal && gainrun::isSeriesFile (f)); }
+    juce::String filePattern() const override { return pedal ? "*.nam" : "*.nam;*.kbgain"; }
     bool isFavourite (const juce::File& f) const override { return kompass::Library::isFavourite (f); }
     void toggleFavourite (const juce::File& f) override { kompass::Library::toggleFavourite (f); }
     juce::String emptyText() const override
@@ -101,14 +130,46 @@ public:
             g.drawText (pedal ? pedals[i] : amps[i], z.reduced (8.0f, 3.0f), juce::Justification::topLeft);
         }
     }
-    juce::String mapHint() const override { return pedal ? juce::String() : juce::String::fromUTF8 ("Kreis: ohne Box · Quadrat: mit Box"); }
-    juce::String curveTitle() const override { return "KLANG BEI LAUTEM SPIEL"; }
+    juce::String mapHint() const override { return searchesPartner() ? juce::String::fromUTF8 ("Grün: ergänzt ") + partnerName + " am besten" : pedal ? juce::String() : juce::String::fromUTF8 ("Kreis: ohne Box · Quadrat: mit Box"); }
+    juce::String curveTitle() const override { return searchesPartner() ? "A + B GEMISCHT  /  GESTRICHELT: ZIELKLANG" : "KLANG BEI LAUTEM SPIEL"; }
 
 private:
+    static constexpr int partnerMode = 7;
+    void updatePartner()
+    {
+        partnerKnown = false;
+        const auto f = partnerFile ? partnerFile() : juce::File();
+        if (! f.existsAsFile()) return;
+        const auto it = kompass::measureFile (f);                    // meist schon gemerkt, sonst dauert es hier einen Moment
+        partnerKnown = ! it.broken; partnerData = it.m;
+    }
+    void rankPartners (std::vector<CollectionItem>& v)
+    {
+        std::vector<float> s;
+        for (auto& i : v)
+        {
+            const auto it = measured.find (i.file.getFullPathName());
+            if (it == measured.end()) continue;
+            i.key = partner::rate (partnerData, it->second->m, goal, false).score;
+            s.push_back (i.key);
+        }
+        if (s.empty()) return;
+        std::sort (s.begin(), s.end());
+        for (auto& i : v)
+            if (i.measured)
+            {
+                const int r = partner::rank (s, i.key);
+                i.kind = juce::String::fromUTF8 (partner::rankName (r)) + juce::String::fromUTF8 (" · ") + i.kind;
+                i.colour = partner::rankColour (r); i.strong = r == 0;
+            }
+    }
+
     kompass::Library& lib;
     const char* folderKey;
     const bool pedal;
-    int hiddenCount = 0;
+    int hiddenCount = 0, mode = 0, goal = 0, goalVersion = 0;
+    bool partnerKnown = false;
+    kompass::Measurement partnerData;
     std::map<juce::String, kompass::EntryPtr> measured;
 };
 } // namespace kb

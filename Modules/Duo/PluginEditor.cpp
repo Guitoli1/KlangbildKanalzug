@@ -14,6 +14,10 @@ DuoAudioProcessorEditor::DuoAudioProcessorEditor (DuoAudioProcessor& p)
     levelB    = &addKnob ("level_b", "PEGEL B");
     blendKnob = &addKnob ("blend",   "A / B");
     outKnob   = &addKnob ("out",     "AUSGANG");
+    gainA     = &addKnob ("gain_a",  "GAIN A");
+    gainB     = &addKnob ("gain_b",  "GAIN B");
+    for (auto* k : { gainA, gainB })
+        k->slider.setTooltip (juce::String (juce::CharPointer_UTF8 ("Echter Gain-Regler f\xc3\xbcr Gain-Reihen (.kbgain) aus Klangbild Kompass")));
     blendKnob->slider.getProperties().set ("abScale", true);
 
     setupSwitch (modeSwitch,  "mode",      "STEREO", "MIX");
@@ -53,8 +57,13 @@ DuoAudioProcessorEditor::DuoAudioProcessorEditor (DuoAudioProcessor& p)
         juce::String error;
         const bool ok = proc.loadModel (browsing, f, error);
         if (ok) kompass::rememberAmp (f);
+        // Partnersuche: gleich die Polarität nehmen, bei der sich A und B nicht auslöschen
+        if (ok && source.searchesPartner()) proc.apvts.getParameter ("phase_b")->setValueNotifyingHost (source.flipFor (f) ? 1.0f : 0.0f);
         return ok;
     };
+    collection.onClose = [this] (bool accepted) { if (! accepted) proc.apvts.getParameter ("phase_b")->setValueNotifyingHost (phaseBefore); };
+    source.partnerFile = [this] { const auto o = proc.getSlotInfo (1 - browsing); return o.loaded ? o.file : juce::File(); };
+    source.ownIsEmpty = [this] { return ! proc.getSlotInfo (browsing).loaded; };
     addChildComponent (collection);
     setSize (1100, 560);
     startTimerHz (60);
@@ -96,13 +105,20 @@ void DuoAudioProcessorEditor::setupSwitch (juce::ToggleButton& b, const juce::St
 void DuoAudioProcessorEditor::chooseModel (int slot)
 {
     browsing = slot;
+    phaseBefore = proc.apvts.getParameter ("phase_b")->getValue();
+    source.partnerName = slot == 0 ? "B" : "A";
     collection.show (source, juce::String (juce::CharPointer_UTF8 ("AMP F\xc3\x9c" "R KANAL ")) + (slot == 0 ? "A" : "B"), info[(size_t) slot].loaded ? info[(size_t) slot].file : juce::File());
 }
 
 void DuoAudioProcessorEditor::refreshInfo()
 {
     for (int s = 0; s < 2; ++s)
+    {
         info[(size_t) s] = proc.getSlotInfo (s);
+        auto& k = s == 0 ? *gainA : *gainB;
+        k.slider.setEnabled (info[(size_t) s].steps > 1);
+        k.slider.setAlpha (info[(size_t) s].steps > 1 ? 1.0f : 0.35f);
+    }
     lastVersion = proc.modelVersion.load();
     repaint();
 }
@@ -133,7 +149,7 @@ int DuoAudioProcessorEditor::slotForPosition (int x) const
 bool DuoAudioProcessorEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (auto& f : files)
-        if (f.endsWithIgnoreCase (".nam"))
+        if (gainrun::isAmpFile (f))
             return true;
     return false;
 }
@@ -152,7 +168,7 @@ void DuoAudioProcessorEditor::filesDropped (const juce::StringArray& files, int 
     int slot = slotForPosition (x);
     for (auto& path : files)
     {
-        if (! path.endsWithIgnoreCase (".nam"))
+        if (! gainrun::isAmpFile (path))
             continue;
         juce::String err;
         const juce::File f (path);
@@ -262,7 +278,7 @@ void DuoAudioProcessorEditor::paint (juce::Graphics& g)
                 juce::Justification::centredLeft);
     g.setColour (logo.withAlpha (0.4f));
     g.setFont (lnf.labelFontRegular (12.0f));
-    juce::String hint = juce::String (juce::CharPointer_UTF8 (".nam-Dateien einfach auf Kanal A oder B ziehen"));
+    juce::String hint = juce::String (juce::CharPointer_UTF8 (".nam und .kbgain einfach auf Kanal A oder B ziehen"));
     if (proc.getLatencySamples() > 0)
         hint << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  Latenz ")) << proc.getLatencySamples() << " Samples";
     g.drawText (hint, juce::Rectangle<float> (44.0f, 118.0f, 520.0f, 16.0f), juce::Justification::centredLeft);
@@ -387,7 +403,9 @@ void DuoAudioProcessorEditor::resized()
         loadButtons[(size_t) s].setBounds (b.getX() + 24, b.getY() + 130, 100, 32);
         clearButtons[(size_t) s].setBounds (b.getX() + 132, b.getY() + 130, 84, 32);
         auto* lk = s == 0 ? levelA : levelB;
-        lk->slider.setBounds (b.getX(), b.getY() + 48 + 146, b.getWidth(), sliderH);
+        auto* gk = s == 0 ? gainA : gainB;
+        gk->slider.setBounds (b.getX(), b.getY() + 48 + 146, b.getWidth() / 2, sliderH);
+        lk->slider.setBounds (b.getX() + b.getWidth() / 2, b.getY() + 48 + 146, b.getWidth() / 2, sliderH);
     }
 
     // Mischung
