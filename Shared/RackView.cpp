@@ -99,7 +99,7 @@ public:
         if (auto* onParam = model.onParam (item))
             powerAttachment = std::make_unique<juce::ButtonParameterAttachment> (*onParam, power);
 
-        if (module.getNumPrograms() > 1)
+        if (module.getNumPrograms() > 1 && model.info (item)[0].isEmpty())   // geladene Dateien sind wichtiger als die Programmliste
         {
             for (int i = 0; i < module.getNumPrograms(); ++i)
                 programs.addItem (module.getProgramName (i), i + 1);
@@ -117,6 +117,15 @@ public:
         refreshTexts();
         refreshStates (true);
     }
+
+    std::function<void (int, int)> onFile;
+    int fileLineAt (juce::Point<int> p) const
+    {
+        const int line = (p.y - lowerLeft.getY()) / 14;
+        return onFile && lowerLeft.expanded (0, 3).contains (p) && juce::isPositiveAndBelow (line, 2) && names[(size_t) line].isNotEmpty() ? line : -1;
+    }
+    void mouseMove (const juce::MouseEvent& e) override { setMouseCursor (fileLineAt (e.getPosition()) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); }
+    void mouseUp (const juce::MouseEvent& e) override { if (const int l = fileLineAt (e.getPosition()); l >= 0 && e.mouseWasClicked()) onFile (item, l); }
 
     int getItem() const { return item; }
     int getType() const { return type; }
@@ -536,6 +545,7 @@ void RackView::sync()
         if (visible && s == nullptr)
         {
             s = std::make_unique<Strip> (model, lnf, theme, i, [this] (int item) { if (onOpen) onOpen (item); });
+            if (onFile) s->onFile = [this] (int item, int line) { onFile (item, line); };
             content.addAndMakeVisible (*s);
             changed = true;
         }

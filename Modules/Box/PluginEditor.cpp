@@ -2,15 +2,6 @@
 
 using namespace vintage;
 
-namespace
-{
-juce::File& lastDirectory()
-{
-    static juce::File dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
-    return dir;
-}
-}
-
 //==============================================================================
 BoxAudioProcessorEditor::BoxAudioProcessorEditor (BoxAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p)
@@ -56,6 +47,16 @@ BoxAudioProcessorEditor::BoxAudioProcessorEditor (BoxAudioProcessor& p)
     sections[4] = { "AUSGANG",  {} };
 
     refreshInfo();
+    source.ampFile = proc.ampFile;
+    source.measureAmp = proc.measureAmp;
+    collection.onLoad = [this] (const juce::File& f)
+    {
+        if (f == juce::File()) { proc.clearModel (browsing); return true; }
+        juce::String error;
+        const bool ok = proc.loadModel (browsing, f, error);
+        return ok;
+    };
+    addChildComponent (collection);
     setSize (1100, 560);
     startTimerHz (60);
 }
@@ -95,19 +96,8 @@ void BoxAudioProcessorEditor::setupSwitch (juce::ToggleButton& b, const juce::St
 
 void BoxAudioProcessorEditor::chooseModel (int slot)
 {
-    auto start = info[(size_t) slot].loaded ? info[(size_t) slot].file.getParentDirectory() : lastDirectory();
-    chooser = std::make_unique<juce::FileChooser> (juce::String ("Impulsantwort f") + juce::String (juce::CharPointer_UTF8 ("\xc3\xbc")) + "r Kanal " + (slot == 0 ? "A" : "B"),
-                                                   start, BoxAudioProcessor::fileFilter());
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this, slot] (const juce::FileChooser& fc)
-                          {
-                              const auto f = fc.getResult();
-                              if (f == juce::File())
-                                  return;
-                              lastDirectory() = f.getParentDirectory();
-                              juce::String err;
-                              proc.loadModel (slot, f, err);
-                          });
+    browsing = slot;
+    collection.show (source, juce::String (juce::CharPointer_UTF8 ("BOX F\xc3\x9c" "R KANAL ")) + (slot == 0 ? "A" : "B"), info[(size_t) slot].loaded ? info[(size_t) slot].file : juce::File());
 }
 
 void BoxAudioProcessorEditor::refreshInfo()
@@ -162,7 +152,6 @@ void BoxAudioProcessorEditor::filesDropped (const juce::StringArray& files, int 
             continue;
         juce::String err;
         const juce::File f (path);
-        lastDirectory() = f.getParentDirectory();
         proc.loadModel (slot, f, err);
         slot = 1 - slot;   // zwei Dateien auf einmal: A und B
     }
@@ -418,4 +407,5 @@ void BoxAudioProcessorEditor::resized()
     pilotArea = juce::Rectangle<int> (sec (4).getX(), sec (4).getY() + 48 + 140, sec (4).getWidth(), 140);
 
     renderTextures();
+    collection.setBounds (getLocalBounds());
 }

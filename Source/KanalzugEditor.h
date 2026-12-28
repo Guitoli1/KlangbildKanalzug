@@ -6,6 +6,8 @@
 #include "PresetBar.h"
 #include "KanalzugRack.h"
 #include "LiveView.h"
+#include "NamSource.h"
+#include "IrSource.h"
 
 class KanalzugAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -15,6 +17,9 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+
+    kb::Collection& getCollection() { return collection; }           // für Tests
+    juce::AudioProcessorEditor* getModuleEditor() { return moduleEditor.get(); }
 
 private:
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
@@ -65,6 +70,16 @@ private:
     LiveView liveView { proc, lnf };
     bool liveMode = false;
     int seenTunerRequests = 0;
+
+    // Amp oder Box einer Szene aus der Karte wählen: erst die Szene aufrufen, dann laden, zum Schluss in die Szene speichern
+    juce::SharedResourcePointer<kb::AmpLibrary> ampLibrary;
+    juce::SharedResourcePointer<IrLibrary> irLibrary;
+    kb::NamSource ampSource { *ampLibrary, "ordner" };
+    kb::IrSource boxSource { *irLibrary };
+    kb::Collection collection { lnf };
+    int browseScene = -1, browseItem = 0, browseSlot = 0, browseWait = 0;
+    void browseForScene (int scene, int item);
+    void openCollection();
     void setLiveMode (bool);
     KanalzugRackModel rackModel { proc };
     kb::RackView rackView { rackModel, lnf, kb::RackTheme::cream() };

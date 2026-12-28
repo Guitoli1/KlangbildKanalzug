@@ -83,6 +83,7 @@ public:
     ~RackView() override;
 
     std::function<void (int)> onOpen;      // Klick auf den Namen: Modul groß öffnen
+    std::function<void (int, int)> onFile; // Klick auf eine geladene Datei (Zeile 0 oder 1)
 
     void sync();                           // Streifen an Reihenfolge, An/Aus und Varianten anpassen
     void update (const RackLevels&);       // Anzeigen auffrischen

@@ -5,7 +5,7 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
-namespace irtools
+namespace boxir
 {
 constexpr double maxSeconds = 0.5;   // Boxen-IRs sind kurz; längere werden gekürzt
 
@@ -105,4 +105,4 @@ inline void advance (juce::AudioBuffer<float>& ir, int n)
     out.copyFrom (0, 0, ir, 0, n, out.getNumSamples());
     ir = out;
 }
-} // namespace irtools
+} // namespace boxir

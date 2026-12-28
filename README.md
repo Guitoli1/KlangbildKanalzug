@@ -20,7 +20,7 @@ wird mit dem Song bzw. Preset gespeichert.
 |---|---|
 | Kalibrator | Eingangspegel passend zu den NAM-Profilen |
 | Gate | Noise Gate gegen Rauschen und Brummen (Schwelle mit Hysterese, Halten, Release, Tiefe) – neu |
-| Pedal 1–4 | frei belegbare Steckplätze: **Wah, Fuzz, Sustain, Chorus, Vibe, Leslie, Phaser, Analog** (Eimerketten-Delay), **Oktave** (Oktaver/Harmonizer), **Harmonie** (zweite Stimme in der Tonart), **Akustik** (Holzkorpus) oder **Schwell** (Einblenden und Freeze) |
+| Pedal 1–4 | frei belegbare Steckplätze: **Wah, Fuzz, Sustain, Chorus, Vibe, Leslie, Phaser, Analog** (Eimerketten-Delay), **Oktave** (Oktaver/Harmonizer), **Harmonie** (zweite Stimme in der Tonart), **Akustik** (Holzkorpus), **NAM-Pedal** (Verzerrer, Booster und Preamps als NAM-Profil) oder **Schwell** (Einblenden und Freeze) |
 | Drive | Overdrive/Booster vor dem Amp |
 | Duo | zwei NAM-Profile mischen (Mix oder Stereo) |
 | Box | zwei Boxen-IRs mit automatischem Ausrichten |
@@ -29,6 +29,15 @@ wird mit dem Song bzw. Preset gespeichert.
 | Raum | Doubler, Bandecho, Federhall |
 
 - Oben auf ein Modul klicken → darunter erscheint seine vollständige Oberfläche (wie im Einzel-Plugin).
+- **Karte:** *Laden* in Duo, Box und NAM-Pedal öffnet deine Sammlung als Liste und Klangkarte. Ein Klick lädt sofort zum Probehören,
+  *Übernehmen* behält die Wahl, *Abbrechen* holt das Vorige zurück. In der Rack-Ansicht genügt ein Klick auf den Dateinamen.
+  Ordner, Favoriten und Messungen sind dieselben wie in Klangbild Kompass und Klangbild Atlas.
+- **Passende Box:** In der Box-Karte steht oben, was mit deinem Amp am ehesten wie eine gut abgenommene Gitarre klingt – wahlweise
+  *Ausgewogen*, *Setzt sich durch* oder *Rund und weich*. Das ist ein Vorschlag nach Frequenzgang, entscheiden sollte dein Ohr.
+
+  ![Box-Karte](docs/karte.png)
+
+- **NAM-Pedal:** Das Profil gilt je Steckplatz, nicht je Szene. An/Aus und Regler merkt sich jede Szene.
 - **Pedaltyp:** Steckplatz anklicken, oben rechts unter **PEDALTYP** das Pedal wählen. Jeder Steckplatz merkt
   sich die Einstellungen aller schon benutzten Pedale – beim Zurückwechseln ist alles wieder da.
 - **Ansicht RACK / EINZELN:** *RACK* zeigt alle eingeschalteten Module gleichzeitig als flache Streifen in Signal-Reihenfolge –
@@ -81,7 +90,7 @@ Pedaltypen, Reihenfolge, Ausgangspegel). Umgeschaltet wird ohne Pause und ohne K
   mit einem Fußschalter über Logics Controller-Zuweisungen (Parameter anfassen, ⌘L, Schalter treten).
 - **Als eigenes Programm:** *Klangbild Kanalzug Live* (kommt mit dem Klangbild-Installer) läuft ohne Logic. Unter *Options → Audio/MIDI Settings*
   das Interface wählen, den Fußschalter anhaken, *Mute audio input* ausschalten, Puffer auf 64 oder 128. Tasten: 1–8 Szenen, ←/→ weiter, T Stimmgerät.
-- **Eigener Amp und eigene Box je Szene:** Lade im Duo und in der Box, was du willst, und drück *SPEICHERN* – die Szene merkt sich ihre
+- **Eigener Amp und eigene Box je Szene:** Am schnellsten über **AMP / BOX**: Feld antippen, Amp oder Box aus der Karte wählen, *Übernehmen* – fertig. Oder von Hand: Lade im Duo und in der Box, was du willst, und drück *SPEICHERN* – die Szene merkt sich ihre
   NAM-Profile und IRs. Die Amp-Namen stehen auf dem Feld. Alles liegt fertig geladen bereit; beim Umschalten klingt die alte Szene noch
   einen kurzen Moment weiter, bis sich der neue Amp eingespielt hat (je nach Rechner etwa 15 bis 90 ms), dann wechselt alles auf einmal.
   Szenen mit gleichem Amp schalten sofort um.
@@ -123,7 +132,7 @@ Tab **Actions** → letzter grüner Lauf → **Artifacts** → `Klangbild-Kanalz
 | Ordner | Inhalt |
 |---|---|
 | `Source/` | Kanalzug: Verkettung, Überblenden, Zustand, Oberfläche |
-| `Modules/` | die einzelnen Plugins als Module (Kal, Gate, Drive, Duo, Box, Opto, EQ, Raum, Wah, Fuzz, Sustain, Chorus, Vibe, Leslie, Phaser, Analog, Oktave, Harmonie, Akustik, Schwell) |
+| `Modules/` | die einzelnen Plugins als Module (Kal, Gate, Drive, Duo, Box, Opto, EQ, Raum, Wah, Fuzz, Sustain, Chorus, Vibe, Leslie, Phaser, Analog, Oktave, Harmonie, Akustik, Schwell, Pedal) |
 | `Shared/` | gemeinsame Bausteine (Vintage-Oberfläche, Presets, EQ-Filter) |
 | `ThirdParty/` | NeuralAmpModelerCore (MIT), AudioDSPTools (MIT), Eigen (MPL2), nlohmann/json (MIT) |
 

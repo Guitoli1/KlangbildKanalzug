@@ -4,6 +4,7 @@
 #include "../Modules/Duo/PluginProcessor.h"
 #include "../Modules/Box/PluginProcessor.h"
 #include "../Modules/EQ/PluginProcessor.h"
+#include "../Modules/Pedal/PluginProcessor.h"
 
 using KP = KanalzugAudioProcessor;
 
@@ -38,6 +39,7 @@ const std::vector<kb::RackControl>& controlsFor (int item, int slotType)
                         { "dry", "DIREKT" }, { "solo", "BEI AKKORDEN", "STUMM", "MIT" } },
         /* akustik */ { { "shape", "KORPUSFORM", "", "", 128 }, { "electric", "QUELLE", "E-GIT.", "PIEZO" }, { "body", "KORPUS" }, { "tame", "ENTSCH\xc3\x84RFEN" }, { "bass", "BASS" }, { "air", "LUFT" }, { "room", "RAUM" }, { "out", "AUSGANG" } },
         /* schwell */ { { "time", "SCHWELLZEIT" }, { "depth", "TIEFE" }, { "sens", "EMPFINDLICH" }, { "freeze", "FREEZE", "HALTEN", "AUS" }, { "auto", "AUTO-FREEZE" }, { "pad", "FL\xc3\x84" "CHE" }, { "fade", "\xc3\x9c" "BERGANG" }, { "shimmer", "SCHIMMER" } },
+        /* nam pedal */ { { "in", "EINGANG" }, { "bass", "TIEFEN" }, { "tone", "H\xc3\x96HEN" }, { "mix", "MIX" }, { "out", "AUSGANG" }, { "match", "LAUTST\xc3\x84RKE", "GLEICH", "ORIGINAL" } },
     };
     return KP::isSlot (item) ? slot[(size_t) juce::jlimit (0, KP::numSlotTypes - 1, slotType)] : fixed[(size_t) item];
 }
@@ -80,6 +82,11 @@ std::array<juce::String, 2> KanalzugRackModel::info (int item)
     };
     if (auto* d = dynamic_cast<DuoAudioProcessor*> (&module (item))) fill (*d);
     if (auto* b = dynamic_cast<BoxAudioProcessor*> (&module (item))) fill (*b);
+    if (auto* p = dynamic_cast<PedalAudioProcessor*> (&module (item)))
+    {
+        const auto i = p->getInfo();
+        n[0] = i.loaded ? i.name : juce::String (juce::CharPointer_UTF8 ("kein Pedal geladen"));
+    }
     return n;
 }
 

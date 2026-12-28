@@ -80,6 +80,7 @@ bool DuoAudioProcessor::loadModel (int s, const juce::File& file, juce::String& 
         const juce::SpinLock::ScopedLockType lock (slotLock);
         std::swap (slots[(size_t) s], fresh);
     }
+    swapFade[(size_t) s].changed();
     fresh.reset();   // altes Modell außerhalb der Sperre freigeben
 
     apvts.state.setProperty (s == 0 ? "pathA" : "pathB", file.getFullPathName(), nullptr);
@@ -95,6 +96,7 @@ void DuoAudioProcessor::clearModel (int s)
         const juce::SpinLock::ScopedLockType lock (slotLock);
         std::swap (slots[(size_t) s], old);
     }
+    if (old != nullptr) swapFade[(size_t) s].changed();
     old.reset();
     {
         const juce::ScopedLock il (infoLock);
@@ -163,6 +165,7 @@ void DuoAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     init (smOut, juce::Decibels::decibelsToGain (pOut->load()));
 
     rest = {};
+    for (auto& f : swapFade) f.prepare (sr);
     gateEnv = 0; gateGain = 1; gateHold = 0; gateIsOpen = true;
     vuCoef = (float) (1.0 - std::exp (-1.0 / (0.01 * sr)));
     vuStateL = vuStateR = 0;
@@ -193,9 +196,13 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     float* R = outCh > 1 ? buffer.getWritePointer (1) : nullptr;
     const float* inR = inCh > 1 ? buffer.getReadPointer (1) : nullptr;
 
-    const juce::SpinLock::ScopedTryLockType lock (slotLock);
-    NamSlot* sa = lock.isLocked() ? slots[0].get() : nullptr;
-    NamSlot* sb = lock.isLocked() ? slots[1].get() : nullptr;
+    // Die Sperre wird immer nur für wenige Mikrosekunden gehalten (Zeiger tauschen) – kurz darauf warten
+    bool locked = slotLock.tryEnter();
+    for (int i = 0; i < 2000 && ! locked; ++i) locked = slotLock.tryEnter();
+    const juce::ScopeGuard unlock { [&] { if (locked) slotLock.exit(); } };
+    NamSlot* sa = locked ? slots[0].get() : nullptr;
+    NamSlot* sb = locked ? slots[1].get() : nullptr;
+    const bool swappedA = swapFade[0].begin(), swappedB = swapFade[1].begin();
     const int latA = sa ? sa->getLatency() : 0, latB = sb ? sb->getLatency() : 0;
     const int target = juce::jmax (latA, latB);
 
@@ -221,6 +228,8 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     auto normGain = [&] (NamSlot* s) { return (normalize && s && s->hasLoudness) ? (float) juce::Decibels::decibelsToGain (normTargetDb - s->loudnessDb) : 1.0f; };
     smA.setTargetValue (juce::Decibels::decibelsToGain (pLevelA->load()) * normGain (sa));
     smB.setTargetValue (juce::Decibels::decibelsToGain (pLevelB->load()) * normGain (sb) * phaseB);
+    if (swappedA) smA.setCurrentAndTargetValue (smA.getTargetValue());      // der neue Amp startet gleich mit seinem eigenen Pegel
+    if (swappedB) smB.setCurrentAndTargetValue (smB.getTargetValue());
 
     float peakL = 0, peakR = 0;
 
@@ -254,8 +263,8 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                 g = gateGain;
             }
 
-            const float a = (float) align[0].process (outA[(size_t) i], target - latA) * smA.getNextValue();
-            const float b = (float) align[1].process (outB[(size_t) i], target - latB) * smB.getNextValue();
+            const float a = swapFade[0].process ((float) align[0].process (outA[(size_t) i], target - latA) * smA.getNextValue());
+            const float b = swapFade[1].process ((float) align[1].process (outB[(size_t) i], target - latB) * smB.getNextValue());
             const float bl = smBlend.getNextValue();
             const float og = smOut.getNextValue() * g;
 

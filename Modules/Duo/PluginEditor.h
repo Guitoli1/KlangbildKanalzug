@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "VintageUI.h"
+#include "NamSource.h"
 
 class DuoAudioProcessorEditor : public juce::AudioProcessorEditor,
                                 public juce::FileDragAndDropTarget,
@@ -14,6 +15,8 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void chooseModel (int slot);                  // Sammlungs-Fenster für Kanal A (0) oder B (1) öffnen
+    kb::Collection& getCollection() { return collection; }
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void fileDragEnter (const juce::StringArray&, int x, int y) override;
@@ -30,7 +33,6 @@ private:
 
     Knob& addKnob (const juce::String& paramID, const juce::String& name);
     void setupSwitch (juce::ToggleButton& b, const juce::String& paramID, const juce::String& onText, const juce::String& offText);
-    void chooseModel (int slot);
     void timerCallback() override;
     void refreshInfo();
     void renderTextures();
@@ -46,7 +48,11 @@ private:
     juce::ToggleButton modeSwitch, phaseSwitch, normSwitch;
     std::vector<std::unique_ptr<ButtonAttachment>> buttonAttachments;
     std::array<juce::TextButton, 2> loadButtons, clearButtons;
-    std::unique_ptr<juce::FileChooser> chooser;
+    // Karte aller Profile; die Sammlung teilen sich alle Fenster dieses Plugins
+    juce::SharedResourcePointer<kb::AmpLibrary> library;
+    kb::NamSource source { *library, "ordner" };
+    kb::Collection collection { lnf };
+    int browsing = 0;
 
     VuMeter vuLeft { lnf, "L" }, vuRight { lnf, "R" };
 

@@ -5,6 +5,8 @@
 #include "Scenes.h"
 #include "SceneLevel.h"
 
+namespace kompass { class Probe; }
+
 // Der Kanalzug verkettet die Klangbild-Plugins als Module. Der Kalibrator steht immer vorn,
 // alle anderen Kacheln – feste Module und vier frei belegbare Pedal-Steckplätze – lassen sich
 // in der Oberfläche per Ziehen in jede Reihenfolge bringen.
@@ -40,7 +42,7 @@ public:
 
     //==========================================================================
     // Kacheln: 0–7 feste Module, 8–11 Pedal-Steckplätze
-    static constexpr int numFixed = 8, numSlots = 4, numItems = numFixed + numSlots, numSlotTypes = 12;
+    static constexpr int numFixed = 8, numSlots = 4, numItems = numFixed + numSlots, numSlotTypes = 13;
     enum Fixed { kal = 0, drive, duo, box, opto, eq, raum, gate };
     struct ItemInfo { const char* id; const char* title; bool defaultOn; };
     static const std::array<ItemInfo, numItems>& itemInfos();
@@ -78,6 +80,12 @@ public:
     void selectScene (int index);                                    // wirkt am nächsten Blockanfang
     void rigToAllScenes (int index);                                 // Amp und Box einer Szene in alle übernehmen
     juce::String sceneAmps (int index) const;                        // Namen der hörbaren Amps
+    int audibleSlot (int item);                                      // Kanal (0/1), den man in Duo oder Box gerade vor allem hört
+    void measureAmp (const juce::File&);
+    void noteLoadedFiles();                                          // nach dem Laden in Duo oder Box: Szenen, die das Gerät mitbenutzen, abkoppeln
+    juce::File loadedFile (int item, int slot);
+    bool isSceneSwitching() const { return wantedScene.load() >= 0; }
+    juce::File ampInUse();                                           // der hörbare Amp, für „Passt zum Amp“
     void makeStarterScenes();                                        // vier Vorschläge aus dem jetzigen Klang
     void setSceneBoost (int index, float db);                        // Zuschlag einer Szene (z. B. Solo +3 dB); ändert ihren Ausgangspegel mit
     void levelScenes();                                              // alle Szenen gleich laut machen (läuft im Hintergrund)
@@ -140,6 +148,8 @@ private:
         int target = -1, played = 0, speed = 1;
     };
     std::array<Rigs, 2> rigs;                                        // 0 = Duo, 1 = Box
+    std::unique_ptr<kompass::Probe> probe;                           // vermisst unbekannte Amps im Hintergrund
+    std::unique_ptr<juce::AudioProcessor> makeRig (int k);
     static int rigIndex (int item) { return item == duo ? 0 : item == box ? 1 : -1; }
     juce::AudioProcessor* fixedProcessor (int item) const;
     static std::array<juce::String, 2> filesOf (const juce::AudioProcessor&);

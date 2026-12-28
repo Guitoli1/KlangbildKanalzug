@@ -2,15 +2,6 @@
 
 using namespace vintage;
 
-namespace
-{
-juce::File& lastDirectory()
-{
-    static juce::File dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
-    return dir;
-}
-}
-
 //==============================================================================
 DuoAudioProcessorEditor::DuoAudioProcessorEditor (DuoAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p)
@@ -56,6 +47,15 @@ DuoAudioProcessorEditor::DuoAudioProcessorEditor (DuoAudioProcessor& p)
     sections[4] = { "AUSGANG",  {} };
 
     refreshInfo();
+    collection.onLoad = [this] (const juce::File& f)
+    {
+        if (f == juce::File()) { proc.clearModel (browsing); return true; }
+        juce::String error;
+        const bool ok = proc.loadModel (browsing, f, error);
+        if (ok) kompass::rememberAmp (f);
+        return ok;
+    };
+    addChildComponent (collection);
     setSize (1100, 560);
     startTimerHz (60);
 }
@@ -95,19 +95,8 @@ void DuoAudioProcessorEditor::setupSwitch (juce::ToggleButton& b, const juce::St
 
 void DuoAudioProcessorEditor::chooseModel (int slot)
 {
-    auto start = info[(size_t) slot].loaded ? info[(size_t) slot].file.getParentDirectory() : lastDirectory();
-    chooser = std::make_unique<juce::FileChooser> (juce::String ("NAM-Profil f") + juce::String (juce::CharPointer_UTF8 ("\xc3\xbc")) + "r Kanal " + (slot == 0 ? "A" : "B"),
-                                                   start, "*.nam");
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this, slot] (const juce::FileChooser& fc)
-                          {
-                              const auto f = fc.getResult();
-                              if (f == juce::File())
-                                  return;
-                              lastDirectory() = f.getParentDirectory();
-                              juce::String err;
-                              proc.loadModel (slot, f, err);
-                          });
+    browsing = slot;
+    collection.show (source, juce::String (juce::CharPointer_UTF8 ("AMP F\xc3\x9c" "R KANAL ")) + (slot == 0 ? "A" : "B"), info[(size_t) slot].loaded ? info[(size_t) slot].file : juce::File());
 }
 
 void DuoAudioProcessorEditor::refreshInfo()
@@ -167,8 +156,7 @@ void DuoAudioProcessorEditor::filesDropped (const juce::StringArray& files, int 
             continue;
         juce::String err;
         const juce::File f (path);
-        lastDirectory() = f.getParentDirectory();
-        proc.loadModel (slot, f, err);
+        if (proc.loadModel (slot, f, err)) kompass::rememberAmp (f);
         slot = 1 - slot;   // zwei Dateien auf einmal: A und B
     }
     repaint();
@@ -421,4 +409,5 @@ void DuoAudioProcessorEditor::resized()
     pilotArea = juce::Rectangle<int> (sec (4).getX(), sec (4).getY() + 48 + 140, sec (4).getWidth(), 140);
 
     renderTextures();
+    collection.setBounds (getLocalBounds());
 }

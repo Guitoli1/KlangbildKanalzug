@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(KlangbildKanalzug VERSION 1.5.0)
+project(KlangbildKanalzug VERSION 1.6.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -63,6 +63,7 @@ target_sources(KlangbildKanalzug PRIVATE
     Source/SceneLevel.cpp
     Shared/PanelEditor.cpp
     Shared/RackView.cpp
+    Shared/Collection.cpp
     Shared/VintageUI.cpp
     Modules/Kal/PluginProcessor.cpp    Modules/Kal/PluginEditor.cpp
     Modules/Drive/PluginProcessor.cpp  Modules/Drive/PluginEditor.cpp
@@ -83,7 +84,8 @@ target_sources(KlangbildKanalzug PRIVATE
     Modules/Oktave/PluginProcessor.cpp Modules/Oktave/PluginEditor.cpp
     Modules/Harmonie/PluginProcessor.cpp Modules/Harmonie/PluginEditor.cpp
     Modules/Akustik/PluginProcessor.cpp Modules/Akustik/PluginEditor.cpp
-    Modules/Schwell/PluginProcessor.cpp Modules/Schwell/PluginEditor.cpp)
+    Modules/Schwell/PluginProcessor.cpp Modules/Schwell/PluginEditor.cpp
+    Modules/Pedal/PluginProcessor.cpp  Modules/Pedal/PluginEditor.cpp)
 
 target_include_directories(KlangbildKanalzug PRIVATE Shared)
 target_include_directories(KlangbildKanalzug SYSTEM PRIVATE

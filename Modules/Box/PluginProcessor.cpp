@@ -1,6 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-#include "IrTools.h"
+#include "BoxIr.h"
 
 namespace
 {
@@ -137,16 +137,16 @@ void BoxAudioProcessor::rebuild()
     for (int s = 0; s < 2; ++s)
         if (slots[(size_t) s].loaded)
         {
-            irs[(size_t) s] = irtools::prepare (slots[(size_t) s].raw, slots[(size_t) s].rawRate, sr);
-            irtools::normalise (irs[(size_t) s]);
+            irs[(size_t) s] = boxir::prepare (slots[(size_t) s].raw, slots[(size_t) s].rawRate, sr);
+            boxir::normalise (irs[(size_t) s]);
         }
 
     alignmentText = {};
     if (align && slots[0].loaded && slots[1].loaded)
     {
-        const auto al = irtools::findAlignment (irs[0], irs[1], (int) (sr * maxAlignMs / 1000.0));
-        if (al.lag > 0)      irtools::advance (irs[1], al.lag);   // B kommt später -> B vorziehen
-        else if (al.lag < 0) irtools::advance (irs[0], -al.lag);  // A kommt später -> A vorziehen
+        const auto al = boxir::findAlignment (irs[0], irs[1], (int) (sr * maxAlignMs / 1000.0));
+        if (al.lag > 0)      boxir::advance (irs[1], al.lag);   // B kommt später -> B vorziehen
+        else if (al.lag < 0) boxir::advance (irs[0], -al.lag);  // A kommt später -> A vorziehen
         if (al.inverted)
             irs[1].applyGain (-1.0f);
 
@@ -189,8 +189,8 @@ BoxAudioProcessor::SlotInfo BoxAudioProcessor::getSlotInfo (int s) const
         const double ms = slot.raw.getNumSamples() * 1000.0 / slot.rawRate;
         info.details = juce::String (juce::roundToInt (ms)) + " ms " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7 "))
                      + juce::String (slot.rawRate / 1000.0, 1).replaceCharacter ('.', ',') + " kHz";
-        if (ms > irtools::maxSeconds * 1000.0)
-            info.details << " (auf " << juce::roundToInt (irtools::maxSeconds * 1000.0) << " ms gekürzt)";
+        if (ms > boxir::maxSeconds * 1000.0)
+            info.details << " (auf " << juce::roundToInt (boxir::maxSeconds * 1000.0) << " ms gekürzt)";
     }
     return info;
 }

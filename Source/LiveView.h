@@ -11,6 +11,7 @@ public:
     ~LiveView() override;
 
     std::function<void()> onTuner;
+    std::function<void (int scene, int item)> onBrowse;              // Amp oder Box dieser Szene aus der Karte wählen
     void setActive (bool);
 
     void paint (juce::Graphics&) override;
@@ -26,13 +27,14 @@ private:
     void beginRename (int index);
     void endRename (bool keep);
     void press (int index);
+    void ampMenu();
 
     KanalzugAudioProcessor& proc;
     VintageLookAndFeel& lnf;
     std::array<juce::Rectangle<int>, live::numScenes> pads;
     std::array<juce::Rectangle<int>, live::numActions - live::numScenes> cells;    // weiter, zurück, Stimmgerät, Wah-Pedal
     juce::Rectangle<int> monitor, boostArea;
-    juce::TextButton saveButton, renameButton, clearButton, learnButton, starterButton, levelButton, lessButton, moreButton;
+    juce::TextButton saveButton, renameButton, clearButton, ampButton, learnButton, starterButton, levelButton, lessButton, moreButton;
     std::unique_ptr<juce::TextEditor> nameEditor;
     int selected = 0, renaming = -1, shownActive = -2, shownMidi = 0, shownCount = 0, shownLearn = -2, flash = 0, blink = 0;
     int shownLevelScene = -2, shownReport = 0, reportTime = 0;

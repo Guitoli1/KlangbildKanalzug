@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "NamSlot.h"
+#include "SwapFade.h"
 
 class DuoAudioProcessor : public juce::AudioProcessor
 {
@@ -66,6 +67,7 @@ private:
 
     struct Sleep { bool asleep = false; int idle = 0, warm = 0; };
     std::array<Sleep, 2> rest;                     // Audio-Thread
+    std::array<kb::SwapFade, 2> swapFade;          // Modellwechsel ohne Knacken
     juce::SmoothedValue<float> smIn, smA, smB, smBlend, smOut;
 
     // Arbeitspuffer (double, weil NAM mit double rechnet)

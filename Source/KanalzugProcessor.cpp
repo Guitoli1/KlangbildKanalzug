@@ -22,6 +22,8 @@
 #include "../Modules/Harmonie/PluginProcessor.h"
 #include "../Modules/Akustik/PluginProcessor.h"
 #include "../Modules/Schwell/PluginProcessor.h"
+#include "../Modules/Pedal/PluginProcessor.h"
+#include "NamLibrary.h"
 
 const std::array<KanalzugAudioProcessor::ItemInfo, KanalzugAudioProcessor::numItems>& KanalzugAudioProcessor::itemInfos()
 {
@@ -45,7 +47,7 @@ const std::array<KanalzugAudioProcessor::ItemInfo, KanalzugAudioProcessor::numIt
 const std::array<const char*, KanalzugAudioProcessor::numSlotTypes>& KanalzugAudioProcessor::slotTypeTitles()
 {
     static const std::array<const char*, numSlotTypes> t = { "WAH", "FUZZ", "SUSTAIN", "CHORUS", "VIBE", "LESLIE", "PHASER", "ANALOG", "OKTAVE",
-                                                                 "HARMONIE", "AKUSTIK", "SCHWELL" };
+                                                                 "HARMONIE", "AKUSTIK", "SCHWELL", "NAM PEDAL" };
     return t;
 }
 
@@ -70,7 +72,8 @@ std::unique_ptr<juce::AudioProcessor> KanalzugAudioProcessor::makeSlotProcessor 
         case 8:  return std::make_unique<OktaveAudioProcessor>();
         case 9:  return std::make_unique<HarmonieAudioProcessor>();
         case 10: return std::make_unique<AkustikAudioProcessor>();
-        default: return std::make_unique<SchwellAudioProcessor>();
+        case 11: return std::make_unique<SchwellAudioProcessor>();
+        default: return std::make_unique<PedalAudioProcessor>();
     }
 }
 
@@ -112,7 +115,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout KanalzugAudioProcessor::crea
     }
     juce::StringArray types;
     for (auto* t : slotTypeTitles())
-        types.add (juce::String (t).substring (0, 1) + juce::String (t).substring (1).toLowerCase());
+        types.add ((juce::String (t).substring (0, 1) + juce::String (t).substring (1).toLowerCase()).replace ("Nam p", "NAM-P"));
     const int defTypes[numSlots] = { 0, 2, 3, 4 };
     for (int s = 0; s < numSlots; ++s)
         l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { typeParamID (numFixed + s), 1 },
@@ -136,8 +139,9 @@ KanalzugAudioProcessor::KanalzugAudioProcessor()
 {
     fixedFx[kal].processor   = std::make_unique<KalibratorAudioProcessor>();
     fixedFx[drive].processor = std::make_unique<DriveAudioProcessor>();
-    rigs[0].inst[0] = std::make_unique<DuoAudioProcessor>();
-    rigs[1].inst[0] = std::make_unique<BoxAudioProcessor>();
+    probe = std::make_unique<kompass::Probe>();
+    rigs[0].inst[0] = makeRig (0);
+    rigs[1].inst[0] = makeRig (1);
     fixedFx[opto].processor  = std::make_unique<OptoAudioProcessor>();
     fixedFx[eq].processor    = std::make_unique<KlangbildAudioProcessor>();
     fixedFx[raum].processor  = std::make_unique<RaumAudioProcessor>();
@@ -343,6 +347,13 @@ void KanalzugAudioProcessor::timerCallback()
             for (int t = 0; t < numSlotTypes; ++t)
                 cleanIfNeeded (s.inst[(size_t) t].get(), s.run[(size_t) t]);
     }
+    noteLoadedFiles();
+    tidyRigs();
+    updateLatency();
+}
+
+void KanalzugAudioProcessor::noteLoadedFiles()
+{
     // Anderer Amp im laufenden Gerät geladen: Szenen, die ihn mitbenutzt haben, behalten ihren bisherigen
     const auto fd = filesOf (*fixedProcessor (duo)), fb = filesOf (*fixedProcessor (box));
     if (const std::array<juce::String, 4> now { fd[0], fd[1], fb[0], fb[1] }; now != knownFiles)
@@ -350,8 +361,6 @@ void KanalzugAudioProcessor::timerCallback()
         knownFiles = now;
         compileScenes();
     }
-    tidyRigs();
-    updateLatency();
 }
 
 int KanalzugAudioProcessor::latencyOf (int item, int type) const
@@ -460,7 +469,7 @@ int KanalzugAudioProcessor::rigFor (int k, const std::array<juce::String, 2>& fi
     auto& p = r.inst[(size_t) free];
     if (p == nullptr)
     {
-        if (k == 0) p = std::make_unique<DuoAudioProcessor>(); else p = std::make_unique<BoxAudioProcessor>();
+        p = makeRig (k);
         p->setPlayConfigDetails (2, 2, sr, maxBlock);
     }
     setFiles (*p, files);
@@ -482,6 +491,39 @@ int KanalzugAudioProcessor::rigFor (int k, const std::array<juce::String, 2>& fi
     r.cost[(size_t) free].store ((float) (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * sr / (blocks * maxBlock)));
     p->prepareToPlay (sr, maxBlock);
     return free;
+}
+
+std::unique_ptr<juce::AudioProcessor> KanalzugAudioProcessor::makeRig (int k)
+{
+    if (k == 0) return std::make_unique<DuoAudioProcessor>();
+    auto b = std::make_unique<BoxAudioProcessor>();
+    b->ampFile = [this] { return ampInUse(); };
+    b->measureAmp = [this] (const juce::File& f) { probe->start (f); };
+    return b;
+}
+
+int KanalzugAudioProcessor::audibleSlot (int item)
+{
+    const auto files = filesOf (*fixedProcessor (item));
+    if (files[0].isEmpty() != files[1].isEmpty()) return files[0].isEmpty() ? 1 : 0;
+    float blend = 0;
+    if (auto* d = dynamic_cast<DuoAudioProcessor*> (fixedProcessor (item))) blend = d->apvts.getRawParameterValue ("blend")->load();
+    if (auto* b = dynamic_cast<BoxAudioProcessor*> (fixedProcessor (item))) blend = b->apvts.getRawParameterValue ("blend")->load();
+    return blend > 50.05f ? 1 : 0;
+}
+
+juce::File KanalzugAudioProcessor::loadedFile (int item, int slot)
+{
+    const auto f = filesOf (*fixedProcessor (item))[(size_t) slot];
+    return f.isNotEmpty() ? juce::File (f) : juce::File();
+}
+
+void KanalzugAudioProcessor::measureAmp (const juce::File& f) { probe->start (f); }
+
+juce::File KanalzugAudioProcessor::ampInUse()
+{
+    if (! isItemOn (duo)) return {};
+    return loadedFile (duo, audibleSlot (duo));
 }
 
 void KanalzugAudioProcessor::tidyRigs()

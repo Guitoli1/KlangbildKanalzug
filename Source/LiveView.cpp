@@ -29,6 +29,7 @@ LiveView::LiveView (KanalzugAudioProcessor& p, VintageLookAndFeel& l) : proc (p)
     setup (saveButton, "SPEICHERN", u8 ("Den jetzigen Klang in das gew\xc3\xa4hlte Feld legen"), [this] { endRename (true); proc.storeScene (selected); repaint(); });
     setup (renameButton, "UMBENENNEN", u8 ("Oder Doppelklick auf das Feld"), [this] { beginRename (selected); });
     setup (clearButton, "LEEREN", u8 ("Das gew\xc3\xa4hlte Feld leeren"), [this] { endRename (false); proc.clearScene (selected); repaint(); });
+    setup (ampButton, "AMP / BOX", u8 ("Der gew\xc3\xa4hlten Szene einen anderen Amp oder eine andere Box geben"), [this] { ampMenu(); });
     setup (learnButton, "MIDI LERNEN", u8 ("Feld antippen, dann den Fu\xc3\x9fschalter treten"), [this] { setLearning (! learning); });
     setup (starterButton, u8 ("VIER VORSCHL\xc3\x84GE ANLEGEN"), u8 ("Clean, Crunch, Solo und Fl\xc3\xa4" "che aus deinem jetzigen Klang"), [this] { proc.makeStarterScenes(); proc.selectScene (0); repaint(); });
     setup (levelButton, u8 ("LAUTST\xc3\x84RKE ANGLEICHEN"), u8 ("Alle Szenen gleich laut machen. Spiel vorher ein paar Takte, dann wird mit deinem eigenen Spiel gemessen"), [this]
@@ -66,6 +67,19 @@ void LiveView::setLearning (bool on)
     repaint();
 }
 
+void LiveView::ampMenu()
+{
+    endRename (true);
+    juce::PopupMenu m; m.setLookAndFeel (&lnf);
+    m.addSectionHeader ("SZENE " + juce::String (selected + 1));
+    m.addItem (1, u8 ("Amp aus der Karte w\xc3\xa4hlen \xe2\x80\xa6"));
+    m.addItem (2, u8 ("Box aus der Karte w\xc3\xa4hlen \xe2\x80\xa6"));
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (ampButton), [safe = juce::Component::SafePointer<LiveView> (this), i = selected] (int r)
+    {
+        if (safe != nullptr && r > 0 && safe->onBrowse) safe->onBrowse (i, r == 1 ? KanalzugAudioProcessor::duo : KanalzugAudioProcessor::box);
+    });
+}
+
 void LiveView::press (int i)
 {
     endRename (true);
@@ -88,6 +102,7 @@ void LiveView::mouseDown (const juce::MouseEvent& e)
                 juce::PopupMenu m; m.setLookAndFeel (&lnf);
                 const bool used = proc.getScene (i).used;
                 m.addItem (1, "Jetzigen Klang hier speichern"); m.addItem (2, "Umbenennen", used); m.addItem (3, "Leeren", used);
+                m.addItem (6, u8 ("Amp aus der Karte w\xc3\xa4hlen \xe2\x80\xa6"), used); m.addItem (7, u8 ("Box aus der Karte w\xc3\xa4hlen \xe2\x80\xa6"), used);
                 m.addItem (5, u8 ("Amp und Box dieser Szene in alle Szenen \xc3\xbc" "bernehmen"), used);
                 m.addItem (4, u8 ("MIDI-Zuordnung l\xc3\xb6schen"), proc.bindings[(size_t) i].load() != 0);
                 m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe = juce::Component::SafePointer<LiveView> (this), i] (int r)
@@ -96,6 +111,7 @@ void LiveView::mouseDown (const juce::MouseEvent& e)
                     if (r == 1) safe->proc.storeScene (i);
                     if (r == 2) safe->beginRename (i);
                     if (r == 3) safe->proc.clearScene (i);
+                    if ((r == 6 || r == 7) && safe->onBrowse) safe->onBrowse (i, r == 6 ? KanalzugAudioProcessor::duo : KanalzugAudioProcessor::box);
                     if (r == 5) safe->proc.rigToAllScenes (i);
                     if (r == 4) safe->proc.bindings[(size_t) i].store (0);
                     safe->repaint();
@@ -185,7 +201,7 @@ void LiveView::timerCallback()
     bool any = false; for (int i = 0; i < live::numScenes; ++i) any |= proc.getScene (i).used;
     if (starterButton.isVisible() == any) { starterButton.setVisible (! any); dirty = true; }
     const bool used = proc.getScene (selected).used;
-    renameButton.setEnabled (used); clearButton.setEnabled (used);
+    renameButton.setEnabled (used); clearButton.setEnabled (used); ampButton.setEnabled (used);
     lessButton.setEnabled (used); moreButton.setEnabled (used);
     for (auto* b : { &levelButton, &lessButton, &moreButton })
         if (b->isVisible() != any) { b->setVisible (any); dirty = true; }
@@ -222,9 +238,9 @@ void LiveView::resized()
         pads[(size_t) i] = { a.getX() + (i % 4) * (w + gap), a.getY() + (i / 4) * (h + gap), w, h };
 
     auto row = foot.removeFromTop (34);
-    for (auto* b : { &saveButton, &renameButton, &clearButton, &learnButton })
+    for (auto* b : { &saveButton, &renameButton, &clearButton, &ampButton, &learnButton })
     {
-        b->setBounds (row.removeFromLeft (112)); row.removeFromLeft (8);
+        b->setBounds (row.removeFromLeft (100)); row.removeFromLeft (8);
     }
     row.removeFromLeft (10);
     starterButton.setBounds (row.withWidth (230));

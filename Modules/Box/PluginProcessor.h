@@ -4,6 +4,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
 #include "EQDsp.h"
+#include "IrLibrary.h"
 
 class BoxAudioProcessor : public juce::AudioProcessor
 {
@@ -44,6 +45,11 @@ public:
     SlotInfo getSlotInfo (int slot) const;
     juce::String getAlignmentText() const;
     std::atomic<int> modelVersion { 0 };
+
+    // Für „Passt zum Amp“: Der Kanalzug sagt hier, welcher Amp davor steckt; das Einzel-Plugin nimmt den zuletzt geladenen
+    std::function<juce::File()> ampFile;
+    std::function<void (const juce::File&)> measureAmp;
+    juce::SharedResourcePointer<IrLibrary> irLibrary;                // bleibt eingelesen, auch wenn das Fenster zu ist
 
     static juce::String fileFilter() { return "*.wav;*.aif;*.aiff;*.flac"; }
     static bool isIrFile (const juce::String& path);

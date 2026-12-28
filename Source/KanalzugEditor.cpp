@@ -1,5 +1,8 @@
 #include "KanalzugEditor.h"
 #include "ScaledEditor.h"
+#include "../Modules/Duo/PluginEditor.h"
+#include "../Modules/Box/PluginEditor.h"
+#include "../Modules/Pedal/PluginEditor.h"
 
 using namespace vintage;
 
@@ -38,7 +41,7 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
     for (int t = 0; t < KanalzugAudioProcessor::numSlotTypes; ++t)
     {
         const juce::String s (KanalzugAudioProcessor::slotTypeTitles()[(size_t) t]);
-        typeBox.addItem (s.substring (0, 1) + s.substring (1).toLowerCase(), t + 1);
+        typeBox.addItem ((s.substring (0, 1) + s.substring (1).toLowerCase()).replace ("Nam p", "NAM-P"), t + 1);
     }
     typeBox.getProperties().set ("plate", true);
     addChildComponent (typeBox);
@@ -86,7 +89,37 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
     rackButton.onClick   = [choose] { choose (true); };
     singleButton.onClick = [choose] { choose (false); };
     rackView.onOpen = [this, choose] (int item) { selected = item; choose (false); };
+    rackView.onFile = [this, choose] (int item, int line)
+    {
+        // Dateiname im Streifen angeklickt: Modul öffnen und gleich seine Karte zeigen
+        selected = item; choose (false);
+        if (auto* d = dynamic_cast<DuoAudioProcessorEditor*> (moduleEditor.get()))   d->chooseModel (line);
+        if (auto* b = dynamic_cast<BoxAudioProcessorEditor*> (moduleEditor.get()))   b->chooseModel (line);
+        if (auto* p = dynamic_cast<PedalAudioProcessorEditor*> (moduleEditor.get())) p->browse();
+    };
     addChildComponent (rackView);
+
+    liveView.onBrowse = [this] (int scene, int item) { browseForScene (scene, item); };
+    boxSource.ampFile = [this] { return proc.ampInUse(); };
+    boxSource.measureAmp = [this] (const juce::File& f) { proc.measureAmp (f); };
+    collection.onLoad = [this] (const juce::File& f)
+    {
+        juce::String error;
+        auto load = [&] (auto& m) { if (f == juce::File()) { m.clearModel (browseSlot); return true; } return m.loadModel (browseSlot, f, error); };
+        auto* m = proc.getItemProcessor (browseItem);
+        bool ok = false;
+        if (auto* d = dynamic_cast<DuoAudioProcessor*> (m)) ok = load (*d);
+        if (auto* b = dynamic_cast<BoxAudioProcessor*> (m)) ok = load (*b);
+        proc.noteLoadedFiles();
+        return ok;
+    };
+    collection.onClose = [this] (bool accepted)
+    {
+        if (accepted && browseScene >= 0 && proc.getActiveScene() == browseScene) proc.storeScene (browseScene);
+        browseScene = -1;
+        liveView.repaint();
+    };
+    addChildComponent (collection);
 
     addAndMakeVisible (vuLeft);
     addAndMakeVisible (vuRight);
@@ -111,6 +144,21 @@ KanalzugAudioProcessorEditor::~KanalzugAudioProcessorEditor()
     setLookAndFeel (nullptr);
 }
 
+void KanalzugAudioProcessorEditor::browseForScene (int scene, int item)
+{
+    browseScene = scene; browseItem = item; browseWait = 90;         // höchstens 1,5 s auf den Szenenwechsel warten
+    if (proc.getActiveScene() != scene || proc.isSceneModified()) proc.selectScene (scene);
+}
+
+void KanalzugAudioProcessorEditor::openCollection()
+{
+    browseSlot = proc.audibleSlot (browseItem);
+    const auto path = proc.loadedFile (browseItem, browseSlot);
+    const auto name = juce::String (browseItem == KanalzugAudioProcessor::duo ? "AMP" : "BOX") + u8 (" F\xc3\x9c" "R SZENE ") + juce::String (browseScene + 1);
+    collection.setBounds (contentArea());
+    collection.show (browseItem == KanalzugAudioProcessor::duo ? (kb::CollectionSource&) ampSource : (kb::CollectionSource&) boxSource, name, path);
+}
+
 void KanalzugAudioProcessorEditor::showTuner (bool on)
 {
     tunerButton.setToggleState (on, juce::dontSendNotification);
@@ -121,6 +169,7 @@ void KanalzugAudioProcessorEditor::showTuner (bool on)
 void KanalzugAudioProcessorEditor::setLiveMode (bool on)
 {
     if (on == liveMode) return;
+    if (! on) { collection.close (false); browseWait = 0; }
     if (tunerPanel->isVisible()) showTuner (false);
     liveMode = on;
     liveButton.setToggleState (on, juce::dontSendNotification);
@@ -267,6 +316,14 @@ void KanalzugAudioProcessorEditor::timerCallback()
         if ((r - seenTunerRequests) % 2 != 0) showTuner (! tunerPanel->isVisible());
         seenTunerRequests = r;
     }
+    if (browseWait > 0)
+    {
+        --browseWait;
+        if (proc.getActiveScene() == browseScene && ! proc.isSceneSwitching()) { browseWait = 0; openCollection(); }
+        else if (browseWait == 0) browseScene = -1;
+    }
+    else if (collection.isOpen() && browseScene >= 0 && proc.getActiveScene() != browseScene)
+        collection.close (false, false);                             // per Fußschalter in eine andere Szene gewechselt
     vuLeft.update (proc.vuL.load(), proc.meterL.exchange (0.0f), dt);
     vuRight.update (proc.vuR.load(), proc.meterR.exchange (0.0f), dt);
 
@@ -483,6 +540,7 @@ void KanalzugAudioProcessorEditor::resized()
     rackArea = { 16, 200, W - 32, getHeight() - 200 - 14 };   // im Rack entfällt die Preset-Zeile des Moduls
     rackView.setBounds (rackArea);
     liveView.setBounds (rackArea);
+    collection.setBounds (rackArea);
     renderTolex();
     layoutModuleEditor();
     tunerPanel->setBounds (contentArea());
