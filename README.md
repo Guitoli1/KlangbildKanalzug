@@ -81,7 +81,12 @@ Pedaltypen, Reihenfolge, Ausgangspegel). Umgeschaltet wird ohne Pause und ohne K
   mit einem Fußschalter über Logics Controller-Zuweisungen (Parameter anfassen, ⌘L, Schalter treten).
 - **Als eigenes Programm:** *Klangbild Kanalzug Live* (kommt mit dem Klangbild-Installer) läuft ohne Logic. Unter *Options → Audio/MIDI Settings*
   das Interface wählen, den Fußschalter anhaken, *Mute audio input* ausschalten, Puffer auf 64 oder 128. Tasten: 1–8 Szenen, ←/→ weiter, T Stimmgerät.
-- **NAM-Profile und Boxen-IRs** gelten für alle Szenen gemeinsam. Für zwei Amps: im Duo zwei Profile laden und je Szene *A / B* anders stellen.
+- **Eigener Amp und eigene Box je Szene:** Lade im Duo und in der Box, was du willst, und drück *SPEICHERN* – die Szene merkt sich ihre
+  NAM-Profile und IRs. Die Amp-Namen stehen auf dem Feld. Alles liegt fertig geladen bereit; beim Umschalten klingt die alte Szene noch
+  einen kurzen Moment weiter, bis sich der neue Amp eingespielt hat (je nach Rechner etwa 15 bis 90 ms), dann wechselt alles auf einmal.
+  Szenen mit gleichem Amp schalten sofort um.
+- Tauschst du in einer Szene den Amp, gilt das nur für sie und erst nach *SPEICHERN*. Für alle auf einmal: Rechtsklick auf das Feld →
+  *Amp und Box dieser Szene in alle Szenen übernehmen*. Ältere Projekte behalten in allen Szenen ihren bisherigen Amp.
 
 ## Klangbild Drive
 

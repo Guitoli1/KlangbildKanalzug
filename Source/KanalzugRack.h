@@ -15,7 +15,7 @@ public:
     juce::RangedAudioParameter* onParam (int item) override { return proc.apvts.getParameter (KanalzugAudioProcessor::onParamID (item)); }
     juce::AudioProcessor& module (int item) override { return *proc.getItemProcessor (item); }
     juce::String title (int item) const override { return proc.itemTitle (item); }
-    int variant (int item) const override { return proc.slotType (item); }
+    int variant (int item) const override { return proc.itemVariant (item); }
     const std::vector<kb::RackControl>& controls (int item) override;
     std::array<juce::String, 2> info (int item) override;
     std::vector<float> reductions (int item) override;

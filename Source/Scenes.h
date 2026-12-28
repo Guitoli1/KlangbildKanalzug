@@ -37,6 +37,8 @@ struct Scene
     bool used = false;
     juce::String name;
     juce::String order;
+    std::array<juce::String, 4> files;         // Amp A, Amp B (Duo), Box A, Box B
+    bool hasFiles = false;                      // Szenen aus älteren Fassungen kannten nur einen Amp für alle
     float boost = 0;                            // gewollter Zuschlag in dB, z. B. fürs Solo (steckt schon in „out“)
     std::map<juce::String, float> values;      // "main/on_drive", "drive/tone", "s1.wah/pedal" …
 };
@@ -46,6 +48,9 @@ struct Compiled
 {
     bool used = false;
     juce::uint64 order = 0;
+    std::array<int, 2> rig { 0, 0 };            // welches Duo, welche Box (Platz im Vorrat)
+    std::array<bool, 2> rigOn { false, false };
+    std::array<std::vector<std::pair<juce::AudioProcessorParameter*, float>>, 2> rigValues;
     std::vector<std::pair<juce::AudioProcessorParameter*, float>> values;
 };
 } // namespace live

@@ -56,6 +56,8 @@ public:
     bool isItemOn (int item) const { return onParams[(size_t) item]->load() > 0.5f; }
     int slotType (int item) const { return isSlot (item) ? juce::roundToInt (typeParams[(size_t) (item - numFixed)]->load()) : -1; }
     juce::AudioProcessor* getItemProcessor (int item);   // nur Message-Thread
+    // Ändert sich, wenn hinter einer Kachel ein anderes Gerät steckt (Pedaltyp oder Amp der Szene)
+    int itemVariant (int item) const { return isSlot (item) ? slotType (item) : item == duo ? rigs[0].live.load() : item == box ? rigs[1].live.load() : -1; }
 
     Order getOrder() const { return unpack (orderPacked.load()); }
     void setOrder (const Order&);                       // nur Message-Thread
@@ -74,6 +76,8 @@ public:
     void clearScene (int index);
     void renameScene (int index, const juce::String& name);
     void selectScene (int index);                                    // wirkt am nächsten Blockanfang
+    void rigToAllScenes (int index);                                 // Amp und Box einer Szene in alle übernehmen
+    juce::String sceneAmps (int index) const;                        // Namen der hörbaren Amps
     void makeStarterScenes();                                        // vier Vorschläge aus dem jetzigen Klang
     void setSceneBoost (int index, float db);                        // Zuschlag einer Szene (z. B. Solo +3 dB); ändert ihren Ausgangspegel mit
     void levelScenes();                                              // alle Szenen gleich laut machen (läuft im Hintergrund)
@@ -118,6 +122,36 @@ private:
     void rampTailGain (Runner&, juce::AudioBuffer<float>&, int n, bool down);
     void cleanIfNeeded (juce::AudioProcessor*, Runner&);             // Message-Thread
 
+    // Amps und Boxen: Jede Szene darf eigene haben. Gleiche Dateien teilen sich ein Duo bzw. eine Box, alles liegt
+    // fertig geladen bereit. Vor dem Umschalten spielt sich das neue Gerät unhörbar mit den letzten 90 ms ein
+    // (ein NAM-Modell braucht seine Vorgeschichte), erst dann wechselt die ganze Szene auf einmal.
+    static constexpr int maxRigs = 18;                               // 8 alte + 8 neue + das laufende + Reserve
+    struct Rigs
+    {
+        std::array<std::unique_ptr<juce::AudioProcessor>, maxRigs> inst;
+        std::array<Runner, maxRigs> run;
+        std::array<std::atomic<float>, maxRigs> cost {};             // gemessener Rechenanteil (1 = ganzer Kern)
+        std::array<int, maxRigs> unused {};                          // Message-Thread: so lange schon nicht gebraucht
+        std::atomic<int> live { 0 };
+        std::atomic<juce::uint32> busy { 0 };                        // Audio-Thread: blendet gerade oder spielt sich ein
+        // Audio-Thread
+        juce::AudioBuffer<float> history { 2, 32768 };
+        juce::int64 written = 0, readPos = 0;
+        int target = -1, played = 0, speed = 1;
+    };
+    std::array<Rigs, 2> rigs;                                        // 0 = Duo, 1 = Box
+    static int rigIndex (int item) { return item == duo ? 0 : item == box ? 1 : -1; }
+    juce::AudioProcessor* fixedProcessor (int item) const;
+    static std::array<juce::String, 2> filesOf (const juce::AudioProcessor&);
+    void setFiles (juce::AudioProcessor&, const std::array<juce::String, 2>&);
+    int rigFor (int k, const std::array<juce::String, 2>& files, const std::array<int, live::numScenes>& taken);
+    void tidyRigs();                                                 // nicht mehr gebrauchte Modelle freigeben
+    void processRigs (int item, juce::AudioBuffer<float>&, int n);   // Audio-Thread
+    bool warmUp (int k, const live::Compiled&, int n, bool allAtOnce);
+    void playIn (int k, int maxSamples);
+    void runRig (int k, int index, juce::AudioBuffer<float>&, int n);
+    std::array<juce::String, 4> knownFiles;                          // Dateien des laufenden Geräts beim letzten Blick
+
     // Gleichbleibende Verzögerung: Jeder Platz hält so viel frei, wie das langsamste Modul braucht, das eine Szene dort nutzt
     struct Line
     {
@@ -145,10 +179,10 @@ private:
     void compileScenes();
     void setSceneOut (int index, float db);
     std::map<int, float> levelUndo;                                  // Ausgangspegel vor dem Angleichen
-    void applyScene (int index);                                     // Audio-Thread
+    void applyScene (int index, int n);                              // Audio-Thread
     void handleMidi (const juce::MidiBuffer&);                       // Audio-Thread
     void trigger (int action, int value);                            // Audio-Thread
-    std::map<juce::String, juce::RangedAudioParameter*> sceneParameters (const std::map<juce::String, float>* wanted);
+    std::map<juce::String, juce::RangedAudioParameter*> sceneParameters (const std::map<juce::String, float>* wanted, std::array<int, 2> rig);
     juce::String slotKey (int slot, int type) const;
     void saveScenes (juce::XmlElement&) const;
     void loadScenes (const juce::XmlElement&);

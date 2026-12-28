@@ -113,6 +113,7 @@ void Leveler::start()
     copy->setStateInformation (state.getData(), (int) state.getSize());
     copy->tunerTap.open = false;
     copy->setPlayConfigDetails (2, 2, sr, 512);
+    copy->setNonRealtime (true);                                    // Szenen sofort umschalten
     result = {}; scene.store (-1); running = true;
     startThread (juce::Thread::Priority::low);
 }

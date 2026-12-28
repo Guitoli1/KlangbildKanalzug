@@ -31,7 +31,7 @@ KanalzugAudioProcessorEditor::KanalzugAudioProcessorEditor (KanalzugAudioProcess
         t.power.setColour (juce::ToggleButton::textColourId, logo);
         addAndMakeVisible (t.power);
         t.attachment = std::make_unique<ButtonAttachment> (proc.apvts, KanalzugAudioProcessor::onParamID (i), t.power);
-        shownTypes[(size_t) i] = proc.slotType (i);
+        shownTypes[(size_t) i] = proc.itemVariant (i);
     }
     shownOrder = proc.getOrder();
 
@@ -183,10 +183,10 @@ void KanalzugAudioProcessorEditor::selectModule (int index)
         setRackMode (rackMode);
         if (! rackMode) return;
     }
-    if (index == selected && ! rackMode && moduleEditor != nullptr && shownTypes[(size_t) index] == proc.slotType (index))
+    if (index == selected && ! rackMode && moduleEditor != nullptr && shownTypes[(size_t) index] == proc.itemVariant (index))
         return;
     selected = index;
-    shownTypes[(size_t) index] = proc.slotType (index);
+    shownTypes[(size_t) index] = proc.itemVariant (index);
     proc.apvts.state.setProperty ("selected", index, nullptr);
     for (int i = 0; i < numItems; ++i)
         tiles[(size_t) i].key.setToggleState (i == index, juce::dontSendNotification);
@@ -240,15 +240,18 @@ void KanalzugAudioProcessorEditor::timerCallback()
         repaint();
     }
 
-    // Pedaltyp geändert (Menü oder Automation): Beschriftung und ggf. Oberfläche erneuern
-    for (int i = KanalzugAudioProcessor::numFixed; i < numItems; ++i)
-        if (proc.slotType (i) != shownTypes[(size_t) i])
+    // Pedaltyp (Menü, Automation) oder Amp der Szene gewechselt: Beschriftung und ggf. Oberfläche erneuern
+    for (int i = 0; i < numItems; ++i)
+        if (proc.itemVariant (i) != shownTypes[(size_t) i])
         {
             tiles[(size_t) i].key.setButtonText (proc.itemTitle (i));
             if (i == selected && ! rackMode && ! liveMode)
                 selectModule (i);
             else
-                shownTypes[(size_t) i] = proc.slotType (i);
+            {
+                shownTypes[(size_t) i] = proc.itemVariant (i);
+                if (i == selected) moduleEditor.reset();       // zeigt sonst noch das vorige Gerät
+            }
         }
 
     constexpr float dt = 1.0f / 60.0f;

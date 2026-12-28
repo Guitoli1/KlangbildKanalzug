@@ -88,6 +88,7 @@ void LiveView::mouseDown (const juce::MouseEvent& e)
                 juce::PopupMenu m; m.setLookAndFeel (&lnf);
                 const bool used = proc.getScene (i).used;
                 m.addItem (1, "Jetzigen Klang hier speichern"); m.addItem (2, "Umbenennen", used); m.addItem (3, "Leeren", used);
+                m.addItem (5, u8 ("Amp und Box dieser Szene in alle Szenen \xc3\xbc" "bernehmen"), used);
                 m.addItem (4, u8 ("MIDI-Zuordnung l\xc3\xb6schen"), proc.bindings[(size_t) i].load() != 0);
                 m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe = juce::Component::SafePointer<LiveView> (this), i] (int r)
                 {
@@ -95,6 +96,7 @@ void LiveView::mouseDown (const juce::MouseEvent& e)
                     if (r == 1) safe->proc.storeScene (i);
                     if (r == 2) safe->beginRename (i);
                     if (r == 3) safe->proc.clearScene (i);
+                    if (r == 5) safe->proc.rigToAllScenes (i);
                     if (r == 4) safe->proc.bindings[(size_t) i].store (0);
                     safe->repaint();
                 });
@@ -266,6 +268,12 @@ void LiveView::paintPad (juce::Graphics& g, int i)
     g.drawText (tag, top, juce::Justification::centredRight);
 
     auto bottom = in.removeFromBottom (42.0f);
+    if (const auto amp = proc.sceneAmps (i); amp.isNotEmpty())
+    {
+        g.setColour (active ? text : gold.withAlpha (0.9f));
+        g.setFont (lnf.labelFont (18.0f, 0.03f));
+        g.drawText (amp, in.removeFromBottom (24.0f), juce::Justification::centred, true);
+    }
     if (renaming != i)
     {
         g.setColour (text);

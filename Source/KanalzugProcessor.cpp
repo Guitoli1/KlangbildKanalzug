@@ -136,14 +136,14 @@ KanalzugAudioProcessor::KanalzugAudioProcessor()
 {
     fixedFx[kal].processor   = std::make_unique<KalibratorAudioProcessor>();
     fixedFx[drive].processor = std::make_unique<DriveAudioProcessor>();
-    fixedFx[duo].processor   = std::make_unique<DuoAudioProcessor>();
-    fixedFx[box].processor   = std::make_unique<BoxAudioProcessor>();
+    rigs[0].inst[0] = std::make_unique<DuoAudioProcessor>();
+    rigs[1].inst[0] = std::make_unique<BoxAudioProcessor>();
     fixedFx[opto].processor  = std::make_unique<OptoAudioProcessor>();
     fixedFx[eq].processor    = std::make_unique<KlangbildAudioProcessor>();
     fixedFx[raum].processor  = std::make_unique<RaumAudioProcessor>();
     fixedFx[gate].processor  = std::make_unique<GateAudioProcessor>();
-    for (auto& f : fixedFx)
-        f.processor->setPlayConfigDetails (2, 2, sr, maxBlock);
+    for (int i = 0; i < numFixed; ++i)
+        fixedProcessor (i)->setPlayConfigDetails (2, 2, sr, maxBlock);
 
     for (int i = 0; i < numItems; ++i)
         onParams[(size_t) i] = apvts.getRawParameterValue (onParamID (i));
@@ -218,6 +218,14 @@ juce::AudioProcessor* KanalzugAudioProcessor::getItemProcessor (int item)
 {
     if (isSlot (item))
         return ensureSlotInstance (item - numFixed, slotType (item));
+    return fixedProcessor (item);
+}
+
+// Hinter Duo und Box steckt das Gerät der laufenden Szene
+juce::AudioProcessor* KanalzugAudioProcessor::fixedProcessor (int item) const
+{
+    if (const int k = rigIndex (item); k >= 0)
+        return rigs[(size_t) k].inst[(size_t) rigs[(size_t) k].live.load()].get();
     return fixedFx[(size_t) item].processor.get();
 }
 
@@ -252,9 +260,24 @@ void KanalzugAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     maxBlock = juce::jmax (32, samplesPerBlock);
     dry.setSize (2, maxBlock);
     tailBuf.setSize (2, maxBlock);
+    for (int k = 0; k < 2; ++k)
+    {
+        auto& r = rigs[(size_t) k];
+        for (int i = 0; i < maxRigs; ++i)
+        {
+            r.run[(size_t) i].prepare (sr, i == r.live.load() && isItemOn (k == 0 ? duo : box));
+            if (r.inst[(size_t) i] == nullptr) continue;
+            r.inst[(size_t) i]->setPlayConfigDetails (2, 2, sr, maxBlock);
+            r.inst[(size_t) i]->prepareToPlay (sr, maxBlock);
+        }
+        r.history.setSize (2, juce::nextPowerOfTwo (2 * maxBlock + (int) (0.2 * sr)));
+        r.history.clear();
+        r.written = r.readPos = 0; r.target = -1; r.busy.store (0);
+    }
     for (int i = 0; i < numFixed; ++i)
     {
         auto& f = fixedFx[(size_t) i];
+        if (f.processor == nullptr) continue;
         f.processor->setPlayConfigDetails (2, 2, sr, maxBlock);
         f.processor->prepareToPlay (sr, maxBlock);
         f.run.prepare (sr, isItemOn (i));
@@ -292,7 +315,10 @@ void KanalzugAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
 void KanalzugAudioProcessor::releaseResources()
 {
     for (auto& f : fixedFx)
-        f.processor->releaseResources();
+        if (f.processor != nullptr) f.processor->releaseResources();
+    for (auto& r : rigs)
+        for (auto& p : r.inst)
+            if (p != nullptr) p->releaseResources();
     for (auto& s : slots)
         for (auto& p : s.inst)
             if (p != nullptr)
@@ -307,21 +333,31 @@ void KanalzugAudioProcessor::timerCallback()
     if (const auto now = orderText (getOrder()); apvts.state.getProperty ("order").toString() != now)
         apvts.state.setProperty ("order", now, nullptr);
 
+    const juce::ScopedLock sl (prepareLock);
     // Ausgeklungene Module leeren, damit beim nächsten Einschalten kein alter Rest zu hören ist
     {
-        const juce::ScopedLock sl (prepareLock);
         cleanIfNeeded (fixedFx[raum].processor.get(), fixedFx[raum].run);
+        for (int i = 0; i < maxRigs; ++i)
+            cleanIfNeeded (rigs[1].inst[(size_t) i].get(), rigs[1].run[(size_t) i]);
         for (auto& s : slots)
             for (int t = 0; t < numSlotTypes; ++t)
                 cleanIfNeeded (s.inst[(size_t) t].get(), s.run[(size_t) t]);
     }
+    // Anderer Amp im laufenden Gerät geladen: Szenen, die ihn mitbenutzt haben, behalten ihren bisherigen
+    const auto fd = filesOf (*fixedProcessor (duo)), fb = filesOf (*fixedProcessor (box));
+    if (const std::array<juce::String, 4> now { fd[0], fd[1], fb[0], fb[1] }; now != knownFiles)
+    {
+        knownFiles = now;
+        compileScenes();
+    }
+    tidyRigs();
     updateLatency();
 }
 
 int KanalzugAudioProcessor::latencyOf (int item, int type) const
 {
     const auto* p = isSlot (item) ? slots[(size_t) (item - numFixed)].inst[(size_t) juce::jlimit (0, numSlotTypes - 1, type)].get()
-                                  : fixedFx[(size_t) item].processor.get();
+                                  : fixedProcessor (item);
     return p != nullptr ? p->getLatencySamples() : 0;
 }
 
@@ -336,13 +372,19 @@ void KanalzugAudioProcessor::updateLatency()
         // sehr kleine Werte (Drive, Fuzz: 0,1 ms) immer freihalten, dann ändert ein Schalter nie die Gesamtzeit
         int need = isItemOn (item) || (constant && now <= 16) ? now : 0;
         if (constant)
-            for (auto& s : scenes)
+            for (int i = 0; i < live::numScenes; ++i)
             {
+                const auto& s = scenes[(size_t) i];
                 if (! s.used) continue;
                 const auto on = s.values.find ("main/" + onParamID (item));
                 if (on == s.values.end() || on->second < 0.5f) continue;
                 const auto ty = isSlot (item) ? s.values.find ("main/" + typeParamID (item)) : s.values.end();
-                need = juce::jmax (need, latencyOf (item, ty != s.values.end() ? juce::roundToInt (ty->second) : 0));
+                if (const int k = rigIndex (item); k >= 0)
+                {
+                    if (const auto* p = rigs[(size_t) k].inst[(size_t) compiled[(size_t) i].rig[(size_t) k]].get()) need = juce::jmax (need, p->getLatencySamples());
+                }
+                else
+                    need = juce::jmax (need, latencyOf (item, ty != s.values.end() ? juce::roundToInt (ty->second) : 0));
             }
         total += need;
         reserveWanted[(size_t) item].store (constant ? juce::jmin (need, (int) (0.09 * sr)) : 0);
@@ -350,16 +392,270 @@ void KanalzugAudioProcessor::updateLatency()
     if (total != getLatencySamples())
         setLatencySamples (total);
 
-    // Beide Amps im Duo wach halten, wenn eine Szene sie braucht – sonst darf der unhörbare schlafen
-    bool a = false, b = false;
-    for (auto& s : scenes)
+    // Beide Amps eines Duos wach halten, wenn eine seiner Szenen sie braucht – sonst darf der unhörbare schlafen
+    for (int r = 0; r < maxRigs; ++r)
     {
-        if (! s.used) continue;
-        const auto on = s.values.find ("main/on_duo"), bl = s.values.find ("duo/blend");
-        if (on == s.values.end() || on->second < 0.5f || bl == s.values.end()) continue;
-        a = a || bl->second < 99.95f; b = b || bl->second > 0.05f;
+        auto* d = dynamic_cast<DuoAudioProcessor*> (rigs[0].inst[(size_t) r].get());
+        if (d == nullptr) continue;
+        bool a = false, b = false;
+        for (int i = 0; i < live::numScenes; ++i)
+        {
+            const auto& s = scenes[(size_t) i];
+            if (! s.used || compiled[(size_t) i].rig[0] != r) continue;
+            const auto on = s.values.find ("main/on_duo"), bl = s.values.find ("duo/blend");
+            if (on == s.values.end() || on->second < 0.5f || bl == s.values.end()) continue;
+            a = a || bl->second < 99.95f; b = b || bl->second > 0.05f;
+        }
+        d->keepAwake[0].store (a); d->keepAwake[1].store (b);
     }
-    if (auto* d = dynamic_cast<DuoAudioProcessor*> (fixedFx[duo].processor.get())) { d->keepAwake[0].store (a); d->keepAwake[1].store (b); }
+}
+
+//==============================================================================
+// Amps und Boxen je Szene
+std::array<juce::String, 2> KanalzugAudioProcessor::filesOf (const juce::AudioProcessor& p)
+{
+    const auto* t = dynamic_cast<const DuoAudioProcessor*> (&p) != nullptr ? &dynamic_cast<const DuoAudioProcessor&> (p).apvts.state
+                                                                          : &dynamic_cast<const BoxAudioProcessor&> (p).apvts.state;
+    return { t->getProperty ("pathA").toString(), t->getProperty ("pathB").toString() };
+}
+
+void KanalzugAudioProcessor::setFiles (juce::AudioProcessor& p, const std::array<juce::String, 2>& files)
+{
+    // über den gespeicherten Zustand: So werden auch fehlende Dateien gemeldet und ihr Pfad gemerkt
+    auto load = [&files] (auto& q)
+    {
+        auto tree = q.apvts.copyState();
+        tree.setProperty ("pathA", files[0], nullptr); tree.setProperty ("pathB", files[1], nullptr);
+        juce::MemoryBlock mb;
+        if (auto xml = tree.createXml()) juce::AudioProcessor::copyXmlToBinary (*xml, mb);
+        q.setStateInformation (mb.getData(), (int) mb.getSize());
+    };
+    if (auto* d = dynamic_cast<DuoAudioProcessor*> (&p)) load (*d);
+    if (auto* b = dynamic_cast<BoxAudioProcessor*> (&p)) load (*b);
+}
+
+// Ein Gerät mit genau diesen Dateien – vorhanden oder frisch geladen (Message-Thread)
+int KanalzugAudioProcessor::rigFor (int k, const std::array<juce::String, 2>& files, const std::array<int, live::numScenes>& taken)
+{
+    auto& r = rigs[(size_t) k];
+    const int now = r.live.load();
+    if (filesOf (*r.inst[(size_t) now]) == files) return now;
+    for (int i = 0; i < maxRigs; ++i)
+        if (r.inst[(size_t) i] != nullptr && filesOf (*r.inst[(size_t) i]) == files) return i;
+
+    // Frei ist, was weder läuft noch von einer Szene (alte wie neue Zuordnung) gebraucht wird
+    juce::uint32 inUse = 1u << now;
+    for (int t : taken) if (t >= 0) inUse |= 1u << t;
+    {
+        const juce::SpinLock::ScopedLockType sl (compiledLock);
+        for (auto& c : compiled) if (c.used) inUse |= 1u << c.rig[(size_t) k];
+        inUse |= r.busy.load();
+    }
+    int free = -1;
+    for (int i = 0; i < maxRigs && free < 0; ++i) if (r.inst[(size_t) i] != nullptr && (inUse & (1u << i)) == 0) free = i;
+    for (int i = 0; i < maxRigs && free < 0; ++i) if (r.inst[(size_t) i] == nullptr) free = i;
+    if (free < 0) return now;
+
+    const juce::ScopedLock sl (prepareLock);
+    auto& p = r.inst[(size_t) free];
+    if (p == nullptr)
+    {
+        if (k == 0) p = std::make_unique<DuoAudioProcessor>(); else p = std::make_unique<BoxAudioProcessor>();
+        p->setPlayConfigDetails (2, 2, sr, maxBlock);
+    }
+    setFiles (*p, files);
+    p->prepareToPlay (sr, maxBlock);
+    r.run[(size_t) free].prepare (sr, false);
+    r.unused[(size_t) free] = 0;
+
+    // Rechenbedarf messen: Danach richtet sich, wie schnell sich das Gerät vor dem Umschalten einspielen darf
+    juce::AudioBuffer<float> b (2, maxBlock);
+    juce::MidiBuffer none;
+    juce::Random rnd (1);
+    const int blocks = juce::jmax (4, (int) (0.05 * sr) / maxBlock);
+    const auto t0 = juce::Time::getHighResolutionTicks();
+    for (int q = 0; q < blocks; ++q)
+    {
+        for (int i = 0; i < maxBlock; ++i) { const float v = 0.05f * (rnd.nextFloat() - 0.5f); b.setSample (0, i, v); b.setSample (1, i, v); }
+        p->processBlock (b, none);
+    }
+    r.cost[(size_t) free].store ((float) (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * sr / (blocks * maxBlock)));
+    p->prepareToPlay (sr, maxBlock);
+    return free;
+}
+
+void KanalzugAudioProcessor::tidyRigs()
+{
+    for (int k = 0; k < 2; ++k)
+    {
+        auto& r = rigs[(size_t) k];
+        juce::uint32 inUse = 0;
+        {
+            const juce::SpinLock::ScopedLockType sl (compiledLock);
+            for (auto& c : compiled) if (c.used) inUse |= 1u << c.rig[(size_t) k];
+            inUse |= r.busy.load() | (1u << r.live.load());
+        }
+        for (int i = 0; i < maxRigs; ++i)
+        {
+            if (r.inst[(size_t) i] == nullptr || (inUse & (1u << i)) != 0) { r.unused[(size_t) i] = 0; continue; }
+            // Nur die Modelle freigeben; das Gerät selbst bleibt, vielleicht zeigt es noch ein Fenster
+            if (++r.unused[(size_t) i] == 12) setFiles (*r.inst[(size_t) i], {});
+        }
+    }
+}
+
+void KanalzugAudioProcessor::rigToAllScenes (int index)
+{
+    const auto src = scenes[(size_t) index];
+    if (! src.used) return;
+    for (auto& s : scenes)
+        if (s.used) { s.files = src.files; s.hasFiles = true; }
+    compileScenes();
+}
+
+juce::String KanalzugAudioProcessor::sceneAmps (int index) const
+{
+    const auto& s = scenes[(size_t) index];
+    const auto on = s.values.find ("main/on_duo"), bl = s.values.find ("duo/blend");
+    if (! s.used || on == s.values.end() || on->second < 0.5f || bl == s.values.end()) return {};
+    juce::StringArray a;
+    auto name = [] (const juce::String& path) { return path.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false).upToLastOccurrenceOf (".", false, false); };
+    if (s.files[0].isNotEmpty() && bl->second < 99.95f) a.add (name (s.files[0]));
+    if (s.files[1].isNotEmpty() && bl->second > 0.05f)  a.addIfNotAlreadyThere (name (s.files[1]));
+    return a.joinIntoString (" + ");
+}
+
+// Ein Gerät rechnen und dabei seinen Bedarf mitmessen
+void KanalzugAudioProcessor::runRig (int k, int index, juce::AudioBuffer<float>& b, int n)
+{
+    auto& r = rigs[(size_t) k];
+    auto& p = *r.inst[(size_t) index];
+    p.setPlayHead (getPlayHead());
+    midi.clear();
+    const auto t0 = juce::Time::getHighResolutionTicks();
+    p.processBlock (b, midi);
+    const auto c = (float) (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * sr / juce::jmax (1, n));
+    auto& avg = r.cost[(size_t) index];
+    const float old = avg.load (std::memory_order_relaxed);
+    avg.store (old <= 0.0f ? c : old + 0.05f * (juce::jmin (c, old * 4.0f) - old), std::memory_order_relaxed);
+}
+
+// Das wartende Gerät mit dem zuletzt gespielten Signal füttern, bis es auf dem Laufenden ist
+void KanalzugAudioProcessor::playIn (int k, int maxSamples)
+{
+    auto& r = rigs[(size_t) k];
+    const int size = r.history.getNumSamples(), chunk = juce::jmin (maxBlock, tailBuf.getNumSamples());
+    const auto end = r.written - juce::jmax (0, reserve[(size_t) (k == 0 ? duo : box)] - r.inst[(size_t) r.target]->getLatencySamples());
+    while (maxSamples > 0 && r.readPos < end)
+    {
+        const int from = (int) (((r.readPos % size) + size) % size);
+        const int m = (int) juce::jmin ((juce::int64) juce::jmin (chunk, maxSamples, size - from), end - r.readPos);
+        juce::AudioBuffer<float> t (tailBuf.getArrayOfWritePointers(), 2, m);
+        for (int ch = 0; ch < 2; ++ch) t.copyFrom (ch, 0, r.history, ch, from, m);
+        runRig (k, r.target, t, m);
+        r.readPos += m; r.played += m; maxSamples -= m;
+    }
+}
+
+// true = das Gerät dieser Szene ist bereit (Audio-Thread, compiledLock gehalten)
+bool KanalzugAudioProcessor::warmUp (int k, const live::Compiled& c, int n, bool allAtOnce)
+{
+    auto& r = rigs[(size_t) k];
+    const int t = c.rig[(size_t) k];
+    auto& run = r.run[(size_t) t];
+    r.busy.fetch_or (1u << t);
+    if (! c.rigOn[(size_t) k] || run.mix.isSmoothing() || run.mix.getCurrentValue() > 0.0f) { r.target = -1; return true; }
+    if (run.cleaning.load() != 0)
+    {
+        int expected = 1;
+        if (! run.cleaning.compare_exchange_strong (expected, 0) && expected == 2) return false;    // wird gerade geleert
+    }
+
+    const int need = (int) (0.09 * sr);
+    const auto end = r.written - juce::jmax (0, reserve[(size_t) (k == 0 ? duo : box)] - r.inst[(size_t) t]->getLatencySamples());
+    if (r.target != t)
+    {
+        for (auto& [p, v] : c.rigValues[(size_t) k])
+            if (std::abs (p->getValue() - v) > 1.0e-6f) p->setValueNotifyingHost (v);
+        r.target = t; r.played = 0;
+        // Höchstens gut ein Drittel des Kerns fürs Einspielen: schnelle Rechner sind in rund 15 ms fertig, langsame in 90 ms
+        r.speed = allAtOnce ? 1000 : juce::jlimit (1, 8, (int) (0.35f / juce::jmax (0.01f, r.cost[(size_t) t].load())));
+        r.readPos = end - (juce::int64) need * (r.speed - 1) / r.speed;
+    }
+    if (allAtOnce) { r.readPos = juce::jmin (r.readPos, end - need); playIn (k, 2 * need); r.played = need; }
+    juce::ignoreUnused (n);
+    return r.played >= need && r.readPos >= end;
+}
+
+void KanalzugAudioProcessor::processRigs (int item, juce::AudioBuffer<float>& stereo, int n)
+{
+    const int k = rigIndex (item), hold = reserve[(size_t) item];
+    auto& r = rigs[(size_t) k];
+    auto& line = lines[(size_t) item];
+    if (hold > 0) line.push (stereo, n);
+
+    // Mitschreiben, womit sich das nächste Gerät einspielt
+    const int size = r.history.getNumSamples();
+    for (int done = 0; done < n;)
+    {
+        const int at = (int) (r.written % size), m = juce::jmin (n - done, size - at);
+        for (int ch = 0; ch < 2; ++ch) r.history.copyFrom (ch, at, stereo, ch, done, m);
+        r.written += m; done += m;
+    }
+
+    const int now = r.live.load();
+    bool on = isItemOn (item);
+    if (auto& c = r.run[(size_t) now].cleaning; on && c.load() != 0)
+    {
+        int expected = 1;
+        if (! c.compare_exchange_strong (expected, 0) && expected == 2) on = false;
+    }
+    int active = 0, only = -1;
+    bool moving = false;
+    for (int i = 0; i < maxRigs; ++i)
+    {
+        auto& m = r.run[(size_t) i].mix;
+        m.setTargetValue (i == now && on ? 1.0f : 0.0f);
+        if (m.isSmoothing() || m.getCurrentValue() > 0.0f) { ++active; only = i; moving = moving || m.isSmoothing(); }
+    }
+
+    auto extra = [&] (int i) { return juce::jmax (0, hold - r.inst[(size_t) i]->getLatencySamples()); };
+    if (active == 0)
+    {
+        if (hold > 0) line.read (stereo, n, hold);
+    }
+    else if (active == 1 && ! moving)
+    {
+        if (extra (only) > 0) line.read (stereo, n, extra (only));
+        runRig (k, only, stereo, n);
+    }
+    else
+    {
+        // Überblenden: unbearbeitet + Summe der Geräte, deren Anteile zusammen höchstens 1 ergeben
+        if (hold > 0) line.read (dry, n, hold);
+        else for (int ch = 0; ch < 2; ++ch) dry.copyFrom (ch, 0, stereo, ch, 0, n);
+        for (int ch = 0; ch < 2; ++ch) stereo.copyFrom (ch, 0, dry, ch, 0, n);
+        for (int i = 0; i < maxRigs; ++i)
+        {
+            auto& run = r.run[(size_t) i];
+            if (! run.mix.isSmoothing() && run.mix.getCurrentValue() <= 0.0f) continue;
+            juce::AudioBuffer<float> t (tailBuf.getArrayOfWritePointers(), 2, n);
+            if (hold > 0) line.read (t, n, extra (i));
+            else for (int ch = 0; ch < 2; ++ch) t.copyFrom (ch, 0, dry, ch, 0, n);
+            runRig (k, i, t, n);
+            for (int j = 0; j < n; ++j)
+            {
+                const float g = run.mix.getNextValue();
+                for (int ch = 0; ch < 2; ++ch) stereo.getWritePointer (ch)[j] += g * (t.getSample (ch, j) - dry.getSample (ch, j));
+            }
+            if (k == 1 && ! run.mix.isSmoothing() && run.mix.getCurrentValue() <= 0.0f) run.cleaning.store (1);
+        }
+    }
+
+    juce::uint32 busy = r.target >= 0 ? 1u << r.target : 0u;
+    for (int i = 0; i < maxRigs; ++i)
+        if (auto& m = r.run[(size_t) i].mix; m.isSmoothing() || m.getCurrentValue() > 0.0f) busy |= 1u << i;
+    r.busy.store (busy);
 }
 
 //==============================================================================
@@ -441,6 +737,8 @@ void KanalzugAudioProcessor::cleanIfNeeded (juce::AudioProcessor* p, Runner& r)
 
 void KanalzugAudioProcessor::processItem (int item, juce::AudioBuffer<float>& stereo, int n)
 {
+    if (rigIndex (item) >= 0) { processRigs (item, stereo, n); return; }
+
     // Der Platz verzögert immer um dieselbe Zeit (hold): mit Modul um den Rest, ohne Modul ganz
     const int hold = reserve[(size_t) item];
     auto& line = lines[(size_t) item];
@@ -577,7 +875,8 @@ void KanalzugAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         lastSceneParam = sceneParam;
         if (sceneParam > 0) wantedScene.store (sceneParam - 1);
     }
-    if (const int w = wantedScene.load(); w >= 0) applyScene (w);
+    if (const int w = wantedScene.load(); w >= 0) applyScene (w, n);
+    else for (auto& r : rigs) r.target = -1;
 
     if (buffer.getNumChannels() < 2 || getTotalNumInputChannels() == 0)
         return;
@@ -636,6 +935,10 @@ void KanalzugAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             notePeak (itemPeak[(size_t) item]);
     }
 
+    // Ein Amp für die nächste Szene spielt sich ein
+    for (int k = 0; k < 2; ++k)
+        if (rigs[(size_t) k].target >= 0) playIn (k, rigs[(size_t) k].speed * n);
+
     smOut.setTargetValue (juce::Decibels::decibelsToGain (pOut->load()));
     float pkL = 0, pkR = 0;
     float* L = stereo.getWritePointer (0);
@@ -673,7 +976,7 @@ void KanalzugAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
         e->addTextElement (mb.toBase64Encoding());
     };
     for (int i = 0; i < numFixed; ++i)
-        addModule (*fixedFx[(size_t) i].processor, itemInfos()[(size_t) i].id);
+        addModule (*fixedProcessor (i), itemInfos()[(size_t) i].id);
     // Alle schon benutzten Pedaltypen je Steckplatz sichern – beim Zurückschalten bleibt die Einstellung erhalten
     for (int s = 0; s < numSlots; ++s)
         for (int t = 0; t < numSlotTypes; ++t)
@@ -716,7 +1019,7 @@ void KanalzugAudioProcessor::setStateInformation (const void* data, int sizeInBy
         juce::AudioProcessor* target = nullptr;
         for (int i = 0; i < numFixed; ++i)
             if (id == itemInfos()[(size_t) i].id)
-                target = fixedFx[(size_t) i].processor.get();
+                target = fixedProcessor (i);
         for (int s = 0; s < numSlots && target == nullptr; ++s)
             for (int t = 0; t < numSlotTypes; ++t)
                 if (id == juce::String (itemInfos()[(size_t) (numFixed + s)].id) + "." + juce::String (slotTypeTitles()[(size_t) t]).toLowerCase())
@@ -760,7 +1063,7 @@ juce::String KanalzugAudioProcessor::slotKey (int slot, int type) const
 
 // Alle Parameter, die zu einer Szene gehören. wanted = nullptr: der jetzige Zustand;
 // sonst die Pedaltypen, die in der gespeicherten Szene stecken (fehlende Pedale werden angelegt)
-std::map<juce::String, juce::RangedAudioParameter*> KanalzugAudioProcessor::sceneParameters (const std::map<juce::String, float>* wanted)
+std::map<juce::String, juce::RangedAudioParameter*> KanalzugAudioProcessor::sceneParameters (const std::map<juce::String, float>* wanted, std::array<int, 2> rig)
 {
     std::map<juce::String, juce::RangedAudioParameter*> m;
     auto add = [&m] (juce::AudioProcessor& p, const juce::String& prefix)
@@ -773,7 +1076,7 @@ std::map<juce::String, juce::RangedAudioParameter*> KanalzugAudioProcessor::scen
     add (*this, "main");
     m.erase ("main/scene"); m.erase ("main/wahpedal");
     for (int i = 0; i < numFixed; ++i)
-        add (*fixedFx[(size_t) i].processor, itemInfos()[(size_t) i].id);
+        add (rigIndex (i) >= 0 ? *rigs[(size_t) rigIndex (i)].inst[(size_t) rig[(size_t) rigIndex (i)]] : *fixedFx[(size_t) i].processor, itemInfos()[(size_t) i].id);
     for (int s = 0; s < numSlots; ++s)
     {
         int type = slotType (numFixed + s);
@@ -792,9 +1095,11 @@ void KanalzugAudioProcessor::storeScene (int index, const juce::String& name)
     auto& s = scenes[(size_t) index];
     levelUndo.erase (index);
     s.values.clear();
-    for (auto& [key, p] : sceneParameters (nullptr))
+    for (auto& [key, p] : sceneParameters (nullptr, { rigs[0].live.load(), rigs[1].live.load() }))
         s.values[key] = p->convertFrom0to1 (p->getValue());
     s.order = orderText (getOrder());
+    const auto fd = filesOf (*fixedProcessor (duo)), fb = filesOf (*fixedProcessor (box));
+    s.files = { fd[0], fd[1], fb[0], fb[1] }; s.hasFiles = true;
     if (name.isNotEmpty()) s.name = name;
     if (s.name.isEmpty()) s.name = "Szene " + juce::String (index + 1);
     s.used = true;
@@ -860,6 +1165,18 @@ void KanalzugAudioProcessor::selectScene (int index)
 
 void KanalzugAudioProcessor::compileScenes()
 {
+    const juce::ScopedLock guard (prepareLock);
+    // Jeder Szene ihr Duo und ihre Box zuordnen (gleiche Dateien teilen sich ein Gerät)
+    std::array<std::array<int, live::numScenes>, 2> rig;
+    for (int k = 0; k < 2; ++k)
+    {
+        auto& idx = rig[(size_t) k];
+        idx.fill (-1);
+        for (int i = 0; i < live::numScenes; ++i)
+            if (const auto& s = scenes[(size_t) i]; s.used)
+                idx[(size_t) i] = rigFor (k, { s.files[(size_t) (2 * k)], s.files[(size_t) (2 * k + 1)] }, idx);
+    }
+
     std::array<live::Compiled, live::numScenes> c;
     for (int i = 0; i < live::numScenes; ++i)
     {
@@ -869,7 +1186,13 @@ void KanalzugAudioProcessor::compileScenes()
         t.used = true;
         Order o = defaultOrder(); parseOrder (s.order, o); t.order = pack (o);
 
-        const auto params = sceneParameters (&s.values);
+        for (int k = 0; k < 2; ++k)
+        {
+            const auto on = s.values.find (k == 0 ? "main/on_duo" : "main/on_box");
+            t.rig[(size_t) k] = rig[(size_t) k][(size_t) i];
+            t.rigOn[(size_t) k] = on != s.values.end() && on->second > 0.5f;
+        }
+        const auto params = sceneParameters (&s.values, t.rig);
         // Nur Module, die in der Szene laufen, bekommen neue Werte: ausgeschaltete blenden ungestört aus
         auto runs = [&s] (const juce::String& id) { const auto it = s.values.find ("main/on_" + id); return it != s.values.end() && it->second > 0.5f; };
         std::vector<std::pair<juce::AudioProcessorParameter*, float>> mains;
@@ -879,7 +1202,11 @@ void KanalzugAudioProcessor::compileScenes()
             if (it == s.values.end()) continue;
             const auto id = key.upToFirstOccurrenceOf ("/", false, false).upToFirstOccurrenceOf (".", false, false);
             if (id == "main") mains.push_back ({ p, p->convertTo0to1 (it->second) });
-            else if (runs (id)) t.values.push_back ({ p, p->convertTo0to1 (it->second) });
+            else if (runs (id))
+            {
+                t.values.push_back ({ p, p->convertTo0to1 (it->second) });
+                if (id == "duo" || id == "box") t.rigValues[id == "duo" ? 0 : 1].push_back (t.values.back());
+            }
         }
         // erst die Einstellungen, dann ein- und ausschalten
         t.values.insert (t.values.end(), mains.begin(), mains.end());
@@ -888,13 +1215,23 @@ void KanalzugAudioProcessor::compileScenes()
     compiled.swap (c);
 }
 
-void KanalzugAudioProcessor::applyScene (int index)
+void KanalzugAudioProcessor::applyScene (int index, int n)
 {
     const juce::SpinLock::ScopedTryLockType sl (compiledLock);
     if (! sl.isLocked()) return;                       // wird gerade gespeichert: im nächsten Block noch einmal
-    wantedScene.store (-1);
     const auto& c = compiled[(size_t) index];
+    // Andere Amps: erst einspielen lassen, dann alles gemeinsam umschalten. Beim Bouncen geschieht das sofort
+    if (c.used)
+    {
+        const bool a = warmUp (0, c, n, isNonRealtime()), b = warmUp (1, c, n, isNonRealtime());
+        if (! (a && b)) return;
+    }
+    int expected = index;
+    wantedScene.compare_exchange_strong (expected, -1);
+    for (auto& r : rigs) r.target = -1;
     if (! c.used) return;
+    for (int k = 0; k < 2; ++k)
+        if (c.rigOn[(size_t) k]) rigs[(size_t) k].live.store (c.rig[(size_t) k]);
     for (auto& [p, v] : c.values)
         if (std::abs (p->getValue() - v) > 1.0e-6f)
             p->setValueNotifyingHost (v);
@@ -911,6 +1248,8 @@ bool KanalzugAudioProcessor::isSceneModified()
     if (a < 0) return false;
     const auto& c = compiled[(size_t) a];              // nur der Message-Thread schreibt hier
     if (! c.used) return false;
+    for (int k = 0; k < 2; ++k)
+        if (c.rigOn[(size_t) k] && c.rig[(size_t) k] != rigs[(size_t) k].live.load()) return true;
     if (orderPacked.load() != c.order) return true;
     for (auto& [p, v] : c.values)
         if (std::abs (p->getValue() - v) > 2.0e-4f) return true;
@@ -1037,6 +1376,8 @@ void KanalzugAudioProcessor::saveScenes (juce::XmlElement& root) const
         const auto& s = scenes[(size_t) i];
         if (! s.used) continue;
         auto* c = e->createNewChildElement ("Scene");
+        c->setAttribute ("ampA", s.files[0]); c->setAttribute ("ampB", s.files[1]);
+        c->setAttribute ("boxA", s.files[2]); c->setAttribute ("boxB", s.files[3]);
         if (s.boost != 0) c->setAttribute ("boost", s.boost);
         c->setAttribute ("index", i); c->setAttribute ("name", s.name); c->setAttribute ("order", s.order);
         juce::String t;
@@ -1063,6 +1404,13 @@ void KanalzugAudioProcessor::loadScenes (const juce::XmlElement& root)
             auto& s = scenes[(size_t) i];
             s.used = true; s.name = c->getStringAttribute ("name"); s.order = c->getStringAttribute ("order");
             s.boost = juce::jlimit (-6.0f, 6.0f, (float) c->getDoubleAttribute ("boost", 0.0));
+            s.hasFiles = c->hasAttribute ("ampA");
+            s.files = { c->getStringAttribute ("ampA"), c->getStringAttribute ("ampB"), c->getStringAttribute ("boxA"), c->getStringAttribute ("boxB") };
+            if (! s.hasFiles)                           // ältere Fassung: ein Amp und eine Box für alle Szenen
+            {
+                const auto fd = filesOf (*fixedProcessor (duo)), fb = filesOf (*fixedProcessor (box));
+                s.files = { fd[0], fd[1], fb[0], fb[1] }; s.hasFiles = true;
+            }
             for (const auto& pair : juce::StringArray::fromTokens (c->getAllSubText(), ";", ""))
                 if (pair.contains ("="))
                     s.values[pair.upToFirstOccurrenceOf ("=", false, false).trim()] = pair.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
