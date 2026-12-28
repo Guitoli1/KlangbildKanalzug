@@ -7,6 +7,8 @@
 #include <juce_data_structures/juce_data_structures.h>
 #include <set>
 #include "IrTools.h"
+#include "HiddenFiles.h"
+#include "MicSeries.h"
 
 struct IrEntry
 {
@@ -14,6 +16,7 @@ struct IrEntry
     juce::String name, folder;
     irtools::Curve curve {};
     float bright = 0, body = 0, ms = 0;
+    int stations = 0;                               // > 0: Mikrofonfahrt mit so vielen Stationen
 };
 
 class IrLibrary : private juce::Thread
@@ -25,10 +28,17 @@ public:
     IrLibrary() : juce::Thread ("Klangbild Atlas Bibliothek") {}
     ~IrLibrary() override { stopThread (5000); }
 
-    static bool isIrFile (const juce::File& f) { return f.hasFileExtension ("wav;aif;aiff;flac"); }
+    static bool isIrFile (const juce::File& f) { return f.hasFileExtension ("wav;aif;aiff;flac;kbmic"); }
 
     static bool read (const juce::File& f, irtools::Buf& mono, double& rate, double maxSec = 1.5)
     {
+        if (mic::isSeriesFile (f))                    // Mikrofonfahrt: ihre mittlere Station steht für das Ganze
+        {
+            mic::Series s;
+            if (! mic::Series::load (f, s)) return false;
+            mono = s.stations[s.stations.size() / 2].ir; rate = mic::rate;
+            return true;
+        }
         juce::AudioFormatManager fm;
         fm.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
@@ -81,6 +91,7 @@ public:
         }());
         return file;
     }
+    static kb::HiddenFiles& hidden() { static kb::HiddenFiles h (settings()); return h; }      // in Atlas aussortierte IRs
     static bool isFavourite (const juce::File& f) { return favourites().count (f.getFullPathName()) > 0; }
     static void toggleFavourite (const juce::File& f)
     {
@@ -127,6 +138,7 @@ private:
                 const auto parent = f.getParentDirectory();
                 e->folder = parent == root ? juce::String() : parent.getRelativePathFrom (root);
                 e->ms = (float) ((double) m.size() * 1000.0 / rate);
+                if (mic::isSeriesFile (f)) { mic::Series s; if (mic::Series::load (f, s)) e->stations = (int) s.stations.size(); }
                 e->curve = irtools::analyse (m, rate);
                 e->bright = irtools::brightness (e->curve);
                 e->body = irtools::body (e->curve);

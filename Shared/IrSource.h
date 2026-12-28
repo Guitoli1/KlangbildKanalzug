@@ -26,6 +26,7 @@ public:
     {
         asked = juce::File();
         updateAmp();
+        IrLibrary::hidden().reload();
         if (lib.getRoot() != juce::File()) return;
         IrLibrary::settings().reload();
         if (const auto p = IrLibrary::settings().getValue ("ordner"); p.isNotEmpty() && juce::File (p).isDirectory()) lib.scan (juce::File (p));
@@ -43,8 +44,9 @@ public:
         if (lib.isScanning()) s = "Lese " + juce::String (lib.done.load()) + " von " + juce::String (lib.total.load()) + u (" …");
         else
         {
-            const int n = lib.total.load() - lib.skipped.load();
+            const int n = lib.total.load() - lib.skipped.load() - hiddenCount;
             s = (shown < n ? juce::String (shown) + " von " : juce::String()) + juce::String (n) + " IRs";
+            if (hiddenCount > 0) s << u (" · ") << hiddenCount << " ausgeblendet";
         }
         if (ampKnown && ampHasCab)   s << u ("  ·  Achtung: In „") << amp.getFileNameWithoutExtension() << u ("“ steckt schon eine Box");
         else if (ampKnown)           s << "  " << u ("·  Amp: ") << amp.getFileNameWithoutExtension();
@@ -58,10 +60,12 @@ public:
         std::vector<CollectionItem> r;
         r.reserve (list.size());
         std::vector<float> devs;
+        hiddenCount = 0;
         for (auto& e : list)
         {
+            if (IrLibrary::hidden().has (e->file)) { ++hiddenCount; continue; }
             CollectionItem i;
-            i.file = e->file; i.name = e->name; i.info = e->folder; i.measured = true; i.curve = e->curve; i.square = true;
+            i.file = e->file; i.name = e->name; i.info = (e->stations > 0 ? "Mikrofonfahrt, " + juce::String (e->stations) + " Stationen" + (e->folder.isNotEmpty() ? juce::String::fromUTF8 (" · ") : juce::String()) : juce::String()) + e->folder; i.measured = true; i.curve = e->curve; i.square = e->stations == 0;
             i.x = e->bright;
             i.y = e->body;                                                             // schlank … bauchig, wird unten eingepasst
             i.colour = juce::Colour (0xffe9c25a);
@@ -114,7 +118,7 @@ public:
         }
     }
     bool accepts (const juce::File& f) const override { return IrLibrary::isIrFile (f); }
-    juce::String filePattern() const override { return "*.wav;*.aif;*.aiff;*.flac"; }
+    juce::String filePattern() const override { return "*.wav;*.aif;*.aiff;*.flac;*.kbmic"; }
     bool isFavourite (const juce::File& f) const override { return IrLibrary::isFavourite (f); }
     void toggleFavourite (const juce::File& f) override { IrLibrary::toggleFavourite (f); }
     juce::String emptyText() const override { return juce::String::fromUTF8 ("Hier erscheint jede Box deiner Sammlung als Punkt. Wähle oben den Ordner mit deinen IRs."); }
@@ -167,7 +171,7 @@ private:
     juce::File amp, asked;
     irtools::Curve ampCurve {};
     bool ampKnown = false, ampHasCab = false;
-    int ampVersion = 0, calls = 0, wanted = 0;
+    int ampVersion = 0, calls = 0, wanted = 0, hiddenCount = 0;
     std::map<juce::String, float> fits;
 };
 } // namespace kb

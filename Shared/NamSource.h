@@ -24,6 +24,7 @@ public:
     }
     void open() override
     {
+        kompass::hidden().reload();
         if (lib.getRoot() != juce::File()) return;
         kompass::settings().reload();
         auto p = kompass::settings().getValue (folderKey);
@@ -35,7 +36,9 @@ public:
     {
         if (lib.getRoot() == juce::File()) return juce::String::fromUTF8 ("Noch kein Ordner gewählt");
         if (lib.isScanning()) return "Messe " + juce::String (lib.done.load()) + " von " + juce::String (lib.total.load()) + juce::String::fromUTF8 (" …");
-        auto s = (shown < lib.total.load() ? juce::String (shown) + " von " : juce::String()) + juce::String (lib.total.load()) + " Profile";
+        const int n = lib.total.load() - hiddenCount;
+        auto s = (shown < n ? juce::String (shown) + " von " : juce::String()) + juce::String (n) + " Profile";
+        if (hiddenCount > 0) s << juce::String::fromUTF8 (" · ") << hiddenCount << " ausgeblendet";
         if (lib.broken > 0) s << juce::String::fromUTF8 (" · ") << lib.broken.load() << " nicht lesbar";
         return s;
     }
@@ -43,8 +46,10 @@ public:
     {
         std::vector<CollectionItem> r;
         measured.clear();
+        hiddenCount = 0;
         for (auto& e : lib.snapshot())
         {
+            if (kompass::hidden().has (e->file)) { ++hiddenCount; continue; }
             CollectionItem i;
             i.file = e->file; i.name = e->name; i.measured = e->measured; i.broken = e->broken;
             juce::StringArray a { e->gear, e->folder }; a.removeEmptyStrings();
@@ -103,6 +108,7 @@ private:
     kompass::Library& lib;
     const char* folderKey;
     const bool pedal;
+    int hiddenCount = 0;
     std::map<juce::String, kompass::EntryPtr> measured;
 };
 } // namespace kb

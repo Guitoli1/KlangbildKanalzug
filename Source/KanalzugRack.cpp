@@ -17,7 +17,7 @@ const std::vector<kb::RackControl>& controlsFor (int item, int slotType)
         /* kal   */ { { "mode", "MODUS" }, { "iface", "MAX. EINGANG" }, { "ref", "REFERENZ" }, { "target", "ZIEL-SPITZE" }, { "trim", "FEINABGLEICH" } },
         /* drive */ { { "mode", "CHARAKTER" }, { "drive", "DRIVE" }, { "tone", "TON" }, { "level", "PEGEL" } },
         /* duo   */ { { "in", "EINGANG" }, { "gate", "NOISE GATE" }, { "level_a", "PEGEL A" }, { "blend", "A / B" }, { "level_b", "PEGEL B" }, { "out", "AUSGANG" } },
-        /* box   */ { { "level_a", "PEGEL A" }, { "blend", "A / B" }, { "level_b", "PEGEL B" }, { "lowcut", "LOW CUT" }, { "highcut", "HIGH CUT" }, { "out", "AUSGANG" } },
+        /* box   */ { { "level_a", "PEGEL A" }, { "blend", "A / B" }, { "level_b", "PEGEL B" }, { "lowcut", "LOW CUT" }, { "highcut", "HIGH CUT" }, { "mic", "MIKROFON" }, { "out", "AUSGANG" } },
         /* opto  */ { { "pr", "PEAK REDUCTION" }, { "gain", "GAIN" }, { "emphasis", "EMPHASIS" }, { "mix", "MIX" }, { "limit", "ARBEITSWEISE", "LIMIT", "COMPRESS" }, { "tube", "R\xc3\x96HRE" } },
         /* eq    */ kb::rackeq::controls(),
         /* raum  */ { { "d_on", "DOUBLER" }, { "d_mix", "MIX" }, { "e_on", "ECHO" }, { "e_time", "ZEIT" }, { "e_fb", "FEEDBACK" }, { "e_mix", "MIX" },
@@ -100,6 +100,9 @@ bool KanalzugRackModel::controlState (int item, const juce::String& id, juce::St
 {
     if (item == KP::eq)
         return kb::rackeq::controlState (dynamic_cast<KlangbildAudioProcessor&> (module (item)), id, label);
+    if (item == KP::box && id == "mic")
+        if (auto* b = dynamic_cast<BoxAudioProcessor*> (&module (item)))
+            return b->hasMic();
     // Tempo im Songtakt: der freie Regler wirkt dann nicht – und umgekehrt der Notenwert
     const bool division = id == "division";
     if (! division && ! isRate (id)) return true;

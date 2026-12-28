@@ -41,9 +41,10 @@ public:
     bool loadModel (int slot, const juce::File& file, juce::String& error);
     void clearModel (int slot);
 
-    struct SlotInfo { bool loaded = false; juce::String name, details, error; juce::File file; };
+    struct SlotInfo { bool loaded = false; juce::String name, details, error; juce::File file; int stations = 0; };
     SlotInfo getSlotInfo (int slot) const;
     juce::String getAlignmentText() const;
+    bool hasMic() const { return micOn[0].load() || micOn[1].load(); }        // Mikrofonfahrt geladen
     std::atomic<int> modelVersion { 0 };
 
     // Für „Passt zum Amp“: Der Kanalzug sagt hier, welcher Amp davor steckt; das Einzel-Plugin nimmt den zuletzt geladenen
@@ -51,7 +52,7 @@ public:
     std::function<void (const juce::File&)> measureAmp;
     juce::SharedResourcePointer<IrLibrary> irLibrary;                // bleibt eingelesen, auch wenn das Fenster zu ist
 
-    static juce::String fileFilter() { return "*.wav;*.aif;*.aiff;*.flac"; }
+    static juce::String fileFilter() { return "*.wav;*.aif;*.aiff;*.flac;*.kbmic"; }
     static bool isIrFile (const juce::String& path);
 
     juce::AudioProcessorValueTreeState apvts;
@@ -68,12 +69,16 @@ private:
         juce::File file;
         juce::String name, error;
         bool loaded = false;
+        std::vector<irtools::Buf> raster;     // Mikrofonfahrt: feines Raster über die Strecke (leer = einzelne IR)
+        int stations = 0;
     };
     std::array<Slot, 2> slots;
     mutable juce::CriticalSection slotLock;   // schützt slots[] (wird nie im Audio-Thread benutzt)
 
     std::array<juce::dsp::Convolution, 2> conv;
     std::array<std::atomic<bool>, 2> active { { false, false } };
+    std::array<mic::Fir, 2> micFir;
+    std::array<std::atomic<bool>, 2> micOn { { false, false } };
     juce::String alignmentText;
     std::atomic<bool> lastAlign { true };
 
@@ -81,7 +86,7 @@ private:
     std::atomic<float>* pBlend = nullptr;  std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pPhaseB = nullptr; std::atomic<float>* pAlign = nullptr;
     std::atomic<float>* pLow = nullptr;    std::atomic<float>* pHigh = nullptr;
-    std::atomic<float>* pOut = nullptr;
+    std::atomic<float>* pOut = nullptr;    std::atomic<float>* pMic = nullptr;
 
     juce::SmoothedValue<float> smA, smB, smBlend, smOut;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> smLow, smHigh;

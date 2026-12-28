@@ -8,6 +8,7 @@
 #include <juce_graphics/juce_graphics.h>
 #include <map>
 #include "IrTools.h"
+#include "HiddenFiles.h"
 
 namespace kompass
 {
@@ -169,6 +170,9 @@ inline juce::PropertiesFile& settings()
     }());
     return file;
 }
+
+// In Kompass aussortierte Profile
+inline kb::HiddenFiles& hidden() { static kb::HiddenFiles h (settings()); return h; }
 
 inline void rememberAmp (const juce::File& f)
 {

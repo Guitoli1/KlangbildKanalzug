@@ -52,6 +52,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout BoxAudioProcessor::createLay
     l.add (std::make_unique<APF> (juce::ParameterID { "lowcut", 1 }, "Low Cut", logRange (20.0f, 400.0f), 70.0f, hzAttr()));
     l.add (std::make_unique<APF> (juce::ParameterID { "highcut", 1 }, "High Cut", logRange (2000.0f, 20000.0f), 9000.0f, hzAttr()));
     l.add (std::make_unique<APF> (juce::ParameterID { "out", 1 }, "Ausgang", juce::NormalisableRange<float> (-24.0f, 12.0f, 0.01f), 0.0f, dbAttr()));
+    // Stellung des Mikrofons auf einer in Atlas gebauten Fahrt; ohne Mikrofonfahrt wirkungslos
+    l.add (std::make_unique<APF> (juce::ParameterID { "mic", 1 }, "Mikrofon", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f,
+        Attr().withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v)) + " %"; })
+              .withValueFromStringFunction ([] (const juce::String& s) { return s.getFloatValue(); })));
     return l;
 }
 
@@ -64,7 +68,7 @@ BoxAudioProcessor::BoxAudioProcessor()
     pBlend = apvts.getRawParameterValue ("blend");    pMode = apvts.getRawParameterValue ("mode");
     pPhaseB = apvts.getRawParameterValue ("phase_b"); pAlign = apvts.getRawParameterValue ("align");
     pLow = apvts.getRawParameterValue ("lowcut");     pHigh = apvts.getRawParameterValue ("highcut");
-    pOut = apvts.getRawParameterValue ("out");
+    pOut = apvts.getRawParameterValue ("out");        pMic = apvts.getRawParameterValue ("mic");
 }
 
 bool BoxAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -77,7 +81,7 @@ bool BoxAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
 
 bool BoxAudioProcessor::isIrFile (const juce::String& path)
 {
-    for (auto ext : { ".wav", ".aif", ".aiff", ".flac" })
+    for (auto ext : { ".wav", ".aif", ".aiff", ".flac", ".kbmic" })
         if (path.endsWithIgnoreCase (ext))
             return true;
     return false;
@@ -86,6 +90,31 @@ bool BoxAudioProcessor::isIrFile (const juce::String& path)
 //==============================================================================
 bool BoxAudioProcessor::loadModel (int s, const juce::File& file, juce::String& error)
 {
+    if (mic::isSeriesFile (file))
+    {
+        mic::Series series;
+        const bool ok = mic::Series::load (file, series);
+        auto raster = ok ? series.grid() : std::vector<irtools::Buf>();
+        {
+            const juce::ScopedLock sl (slotLock);
+            auto& slot = slots[(size_t) s];
+            if (! ok) slot.error = error = "Mikrofonfahrt konnte nicht gelesen werden";
+            else
+            {
+                const auto& mid = raster[raster.size() / 2];         // für Zeitausgleich und Anzeige
+                slot.raw.setSize (1, (int) mid.size());
+                slot.raw.copyFrom (0, 0, mid.data(), (int) mid.size());
+                slot.rawRate = mic::rate;
+                slot.raster = std::move (raster); slot.stations = (int) series.stations.size();
+                slot.file = file; slot.name = file.getFileNameWithoutExtension(); slot.loaded = true; slot.error = {};
+                apvts.state.setProperty (s == 0 ? "pathA" : "pathB", file.getFullPathName(), nullptr);
+            }
+        }
+        rebuild();
+        modelVersion++;
+        return ok;
+    }
+
     juce::AudioFormatManager fm;
     fm.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
@@ -107,6 +136,7 @@ bool BoxAudioProcessor::loadModel (int s, const juce::File& file, juce::String& 
             slot.file = file;
             slot.name = file.getFileNameWithoutExtension();
             slot.loaded = true;
+            slot.raster.clear(); slot.stations = 0;
             slot.error = {};
             apvts.state.setProperty (s == 0 ? "pathA" : "pathB", file.getFullPathName(), nullptr);
         }
@@ -141,12 +171,16 @@ void BoxAudioProcessor::rebuild()
             boxir::normalise (irs[(size_t) s]);
         }
 
+    std::array<int, 2> early { 0, 0 };
+    bool turnB = false;
     alignmentText = {};
     if (align && slots[0].loaded && slots[1].loaded)
     {
         const auto al = boxir::findAlignment (irs[0], irs[1], (int) (sr * maxAlignMs / 1000.0));
         if (al.lag > 0)      boxir::advance (irs[1], al.lag);   // B kommt später -> B vorziehen
         else if (al.lag < 0) boxir::advance (irs[0], -al.lag);  // A kommt später -> A vorziehen
+        early = { juce::jmax (0, -al.lag), juce::jmax (0, al.lag) };
+        turnB = al.inverted;
         if (al.inverted)
             irs[1].applyGain (-1.0f);
 
@@ -160,8 +194,15 @@ void BoxAudioProcessor::rebuild()
 
     for (int s = 0; s < 2; ++s)
     {
-        if (slots[(size_t) s].loaded)
+        if (slots[(size_t) s].loaded && ! slots[(size_t) s].raster.empty())
         {
+            micFir[(size_t) s].set (slots[(size_t) s].raster, sr, early[(size_t) s], s == 1 && turnB ? -1.0f : 1.0f);
+            micOn[(size_t) s].store (true);
+            active[(size_t) s].store (false);
+        }
+        else if (slots[(size_t) s].loaded)
+        {
+            micOn[(size_t) s].store (false);
             conv[(size_t) s].loadImpulseResponse (std::move (irs[(size_t) s]), sr,
                                                   juce::dsp::Convolution::Stereo::no,
                                                   juce::dsp::Convolution::Trim::no,
@@ -170,6 +211,7 @@ void BoxAudioProcessor::rebuild()
         }
         else
         {
+            micOn[(size_t) s].store (false);
             active[(size_t) s].store (false);
         }
     }
@@ -184,7 +226,12 @@ BoxAudioProcessor::SlotInfo BoxAudioProcessor::getSlotInfo (int s) const
     info.name = slot.name;
     info.file = slot.file;
     info.error = slot.error;
-    if (slot.loaded)
+    if (slot.loaded && slot.stations > 0)
+    {
+        info.stations = slot.stations;
+        info.details = "Mikrofonfahrt, " + juce::String (slot.stations) + " Stationen";
+    }
+    else if (slot.loaded)
     {
         const double ms = slot.raw.getNumSamples() * 1000.0 / slot.rawRate;
         info.details = juce::String (juce::roundToInt (ms)) + " ms " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7 "))
@@ -216,12 +263,13 @@ void BoxAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         c.prepare (spec);
         c.reset();
     }
+    for (auto& f : micFir) f.prepare (sr);
     prepared = true;
     if (rateChanged)
         rebuild();
     else
         for (int s = 0; s < 2; ++s)
-            active[(size_t) s].store (slots[(size_t) s].loaded);
+            active[(size_t) s].store (slots[(size_t) s].loaded && slots[(size_t) s].raster.empty());
 
     auto init = [this] (juce::SmoothedValue<float>& v, float x) { v.reset (sr, 0.03); v.setCurrentAndTargetValue (x); };
     init (smA, juce::Decibels::decibelsToGain (pLevelA->load()));
@@ -292,6 +340,8 @@ void BoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         };
         if (actA) convolve (conv[0], bufA);
         if (actB) convolve (conv[1], bufB);
+        if (micOn[0].load()) micFir[0].process (a, n, pMic->load() * 0.01f);
+        if (micOn[1].load()) micFir[1].process (b, n, pMic->load() * 0.01f);
 
         // Filter (Koeffizienten folgen den geglätteten Reglern)
         const float lowHz = smLow.skip (n), highHz = smHigh.skip (n);

@@ -37,6 +37,8 @@ wird mit dem Song bzw. Preset gespeichert.
 
   ![Box-Karte](docs/karte.png)
 
+- **Mikrofon bewegen:** Lade in der Box eine Mikrofonfahrt aus Klangbild Atlas (`.kbmic`), dann stellt der Regler *Mikrofon* die Position ein. Jede Szene
+  merkt sich ihre eigene Stellung.
 - **NAM-Pedal:** Das Profil gilt je Steckplatz, nicht je Szene. An/Aus und Regler merkt sich jede Szene.
 - **Pedaltyp:** Steckplatz anklicken, oben rechts unter **PEDALTYP** das Pedal wählen. Jeder Steckplatz merkt
   sich die Einstellungen aller schon benutzten Pedale – beim Zurückwechseln ist alles wieder da.

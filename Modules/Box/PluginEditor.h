@@ -33,6 +33,7 @@ private:
 
     Knob& addKnob (const juce::String& paramID, const juce::String& name);
     void setupSwitch (juce::ToggleButton& b, const juce::String& paramID, const juce::String& onText, const juce::String& offText);
+    bool hasMic() const { return info[0].stations > 0 || info[1].stations > 0; }
     void timerCallback() override;
     void refreshInfo();
     void renderTextures();
@@ -44,7 +45,7 @@ private:
     VintageLookAndFeel lnf;
 
     std::vector<std::unique_ptr<Knob>> knobs;
-    Knob *lowKnob = nullptr, *highKnob = nullptr, *levelA = nullptr, *levelB = nullptr, *blendKnob = nullptr, *outKnob = nullptr;
+    Knob *lowKnob = nullptr, *highKnob = nullptr, *levelA = nullptr, *levelB = nullptr, *blendKnob = nullptr, *outKnob = nullptr, *micKnob = nullptr;
     juce::ToggleButton modeSwitch, phaseSwitch, alignSwitch;
     std::vector<std::unique_ptr<ButtonAttachment>> buttonAttachments;
     std::array<juce::TextButton, 2> loadButtons, clearButtons;

@@ -14,6 +14,8 @@ BoxAudioProcessorEditor::BoxAudioProcessorEditor (BoxAudioProcessor& p)
     levelB    = &addKnob ("level_b", "PEGEL B");
     blendKnob = &addKnob ("blend",   "A / B");
     outKnob   = &addKnob ("out",     "AUSGANG");
+    micKnob   = &addKnob ("mic",     "MIKROFON");
+    micKnob->slider.setTooltip (juce::String (juce::CharPointer_UTF8 ("Bewegt das Mikrofon vor der Box, z. B. von der Mitte zum Rand. Die Fahrt baust du in Klangbild Atlas")));
     blendKnob->slider.getProperties().set ("abScale", true);
 
     setupSwitch (modeSwitch,  "mode",      "STEREO", "MIX");
@@ -106,6 +108,7 @@ void BoxAudioProcessorEditor::refreshInfo()
         info[(size_t) s] = proc.getSlotInfo (s);
     alignText = proc.getAlignmentText();
     lastVersion = proc.modelVersion.load();
+    if (micKnob != nullptr) micKnob->slider.setAlpha (hasMic() ? 1.0f : 0.4f);
     repaint();
 }
 
@@ -338,16 +341,12 @@ void BoxAudioProcessorEditor::paint (juce::Graphics& g)
         g.drawFittedText (alignText, alignInfoArea, juce::Justification::centred, 2, 0.85f);
     }
 
-    // Betriebslampe und Typenschild
-    const auto pa = pilotArea.toFloat();
-    VintageLookAndFeel::drawJewel (g, juce::Rectangle<float> (34.0f, 34.0f).withCentre ({ pa.getCentreX(), pa.getY() + 30.0f }), lampRed, true);
-    drawEngraved (g, "BETRIEB", juce::Rectangle<float> (pa.getX(), pa.getY() + 52.0f, pa.getWidth(), 16.0f), lnf.labelFont (12.0f, 0.14f), juce::Justification::centred);
-    const auto tag = juce::Rectangle<float> (pa.getWidth() - 16.0f, 26.0f).withCentre ({ pa.getCentreX(), pa.getBottom() - 24.0f });
-    g.setColour (ink.withAlpha (0.85f));
-    g.fillRoundedRectangle (tag, 3.0f);
-    g.setColour (gold);
-    g.setFont (lnf.labelFont (11.0f, 0.2f));
-    g.drawText ("MODELL KB-6", tag, juce::Justification::centred);
+    // Ohne Mikrofonfahrt hat der Regler nichts zu tun
+    if (! hasMic())
+    {
+        g.setColour (inkLight); g.setFont (lnf.labelFontRegular (11.5f));
+        g.drawFittedText (juce::String (juce::CharPointer_UTF8 ("wirkt mit einer\nMikrofonfahrt aus Atlas")), pilotArea, juce::Justification::centred, 2, 0.85f);
+    }
 }
 
 void BoxAudioProcessorEditor::resized()
@@ -404,7 +403,8 @@ void BoxAudioProcessorEditor::resized()
 
     // Ausgang
     outKnob->slider.setBounds (sec (4).getX(), sec (4).getY() + 48, sec (4).getWidth(), sliderH);
-    pilotArea = juce::Rectangle<int> (sec (4).getX(), sec (4).getY() + 48 + 140, sec (4).getWidth(), 140);
+    micKnob->slider.setBounds (sec (4).getX(), sec (4).getY() + 48 + 146, sec (4).getWidth(), sliderH);
+    pilotArea = juce::Rectangle<int> (sec (4).getX() - 8, sec (4).getY() + 48 + 146 + sliderH + 14, sec (4).getWidth() + 16, 24);
 
     renderTextures();
     collection.setBounds (getLocalBounds());
