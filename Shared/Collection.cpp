@@ -22,7 +22,8 @@ Collection::Collection (VintageLookAndFeel& l) : lnf (l)
 {
     setOpaque (true);
     setLookAndFeel (&lnf);
-    setupButton (favBtn, "FAVORITEN", [this] { favBtn.setToggleState (! favBtn.getToggleState(), juce::dontSendNotification); updateRows(); });
+    setupButton (favBtn, "STERNE", [this] { RatingFilter::choose (lnf, favBtn, filter, [this] (RatingFilter f) { setFilter (f); }); });
+    favBtn.setTooltip (u ("Nur zeigen, was du mit Sternen oder einer Notiz versehen hast"));
     setupButton (folderBtn, "ORDNER", [this] { chooseFolder(); });
     folderBtn.setTooltip (u ("Ordner mit deiner Sammlung wählen, Unterordner werden mitgelesen"));
     setupButton (fileBtn, "DATEI", [this] { chooseFile(); });
@@ -65,6 +66,7 @@ Collection::Collection (VintageLookAndFeel& l) : lnf (l)
     addAndMakeVisible (list);
     addAndMakeVisible (map);
     addAndMakeVisible (curveView);
+    addChildComponent (popup);
 }
 
 Collection::~Collection()
@@ -92,6 +94,8 @@ void Collection::show (CollectionSource& s, const juce::String& t, const juce::F
     favBtn.setToggleState (false, juce::dontSendNotification);
     sortBox.clear (juce::dontSendNotification);
     sortBox.addItemList (s.sortNames(), 1);
+    sortBox.addItem ("Beste zuerst", sortBox.getNumItems() + 1);
+    s.ratings().reload();
     sortBox.setSelectedId (s.defaultSort() + 1, juce::dontSendNotification);
     targetBox.clear (juce::dontSendNotification);
     targetBox.addItemList (s.targetNames(), 1);
@@ -145,8 +149,9 @@ void Collection::updateRows()
     rows.clear();
     for (auto& e : all)
     {
-        if (favBtn.getToggleState() && ! source->isFavourite (e.file)) continue;
-        const auto hay = e.name + " " + e.kind + " " + e.info;
+        const auto& rating = source->ratings().get (e.file);
+        if (! filter.passes (rating)) continue;
+        const auto hay = e.name + " " + e.kind + " " + e.info + " " + rating.note;
         bool ok = true;
         for (auto& w : words) ok = ok && hay.containsIgnoreCase (w.unquoted());
         if (ok) rows.push_back (e);
@@ -154,9 +159,11 @@ void Collection::updateRows()
     std::sort (rows.begin(), rows.end(), [] (const CollectionItem& a, const CollectionItem& b)
                { const int c = a.name.compareNatural (b.name); return c != 0 ? c < 0 : a.file.getFullPathName() < b.file.getFullPathName(); });
     const int mode = sortBox.getSelectedId() - 1;
-    source->sortChosen (mode);
+    const bool stars = mode == sortByStars();
+    source->sortChosen (stars ? 0 : mode);
+    if (stars) std::stable_sort (rows.begin(), rows.end(), [this] (const CollectionItem& a, const CollectionItem& b) { return source->ratings().stars (a.file) > source->ratings().stars (b.file); });
     if (const bool v = targetBox.getNumItems() > 0 && source->targetVisible(); v != targetBox.isVisible()) { targetBox.setVisible (v); resized(); }
-    if (mode > 0)
+    if (mode > 0 && ! stars)
     {
         source->prepareSort (rows, mode, current);
         std::stable_sort (rows.begin(), rows.end(), [] (const CollectionItem& a, const CollectionItem& b)
@@ -202,8 +209,7 @@ void Collection::listBoxItemClicked (int row, const juce::MouseEvent& e)
     if (e.mods.isPopupMenu()) { rowMenu (row); return; }
     if (e.x < 30)
     {
-        source->toggleFavourite (rows[(size_t) row].file);
-        if (favBtn.getToggleState()) updateRows(); else { list.repaintRow (row); map.repaint(); }
+        rate (row);
         return;
     }
     pickRow (row);
@@ -212,14 +218,29 @@ void Collection::listBoxItemClicked (int row, const juce::MouseEvent& e)
 void Collection::rowMenu (int row)
 {
     juce::PopupMenu m; m.setLookAndFeel (&lnf);
-    m.addItem (1, source->isFavourite (rows[(size_t) row].file) ? "Aus den Favoriten nehmen" : "Als Favorit merken");
+    m.addItem (1, u ("Sterne und Notiz …"));
     m.addItem (2, "Im Finder zeigen");
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe = juce::Component::SafePointer<Collection> (this), f = rows[(size_t) row].file] (int r)
     {
         if (safe == nullptr || safe->source == nullptr) return;
-        if (r == 1) { safe->source->toggleFavourite (f); safe->updateRows(); }
+        if (r == 1) if (const int now = safe->rowOf (f); now >= 0) safe->rate (now);
         if (r == 2) f.revealToUser();
     });
+}
+
+void Collection::rate (int row)
+{
+    const auto f = rows[(size_t) row].file;
+    const auto at = list.getRowPosition (row, true).translated (list.getX(), list.getY());
+    popup.open (source->ratings(), f, rows[(size_t) row].name, { at.getX() + 34, at.getY() - 20 }, [this] { if (source == nullptr) return; if (filter.isOn() || sortBox.getSelectedId() - 1 == sortByStars()) updateRows(); else { list.repaint(); map.repaint(); } });
+}
+
+void Collection::setFilter (RatingFilter f)
+{
+    filter = f;
+    favBtn.setButtonText (f.text());
+    favBtn.setToggleState (f.isOn(), juce::dontSendNotification);
+    updateRows();
 }
 
 void Collection::chooseFolder()
@@ -262,10 +283,8 @@ void Collection::paintListBoxItem (int row, juce::Graphics& g, int w, int h, boo
     g.setColour (cream.withAlpha (0.08f));
     g.drawHorizontalLine (h - 1, 0.0f, (float) w);
 
-    juce::Path star;
-    star.addStar ({ 16.0f, (float) h * 0.5f }, 5, 3.4f, 8.0f);
-    if (source->isFavourite (e.file)) { g.setColour (gold); g.fillPath (star); }
-    else { g.setColour (cream.withAlpha (0.35f)); g.strokePath (star, juce::PathStrokeType (1.0f)); }
+    const auto& rating = source->ratings().get (e.file);
+    paintRating (g, lnf, { 16.0f, (float) h * 0.5f }, rating);
 
     const juce::Rectangle<float> mini ((float) w - 80.0f, 5.0f, 72.0f, (float) h - 11.0f);
     if (e.measured)
@@ -299,7 +318,8 @@ void Collection::paintListBoxItem (int row, juce::Graphics& g, int w, int h, boo
         x += 13 + juce::GlyphArrangement::getStringWidthInt (small, e.kind) + 6;
         if (sub.isNotEmpty()) sub = u ("· ") + sub;
     }
-    g.setColour (cream.withAlpha (0.5f));
+    if (rating.note.isNotEmpty()) sub = (x > tx ? u ("· ") : juce::String()) + rating.note;
+    g.setColour (rating.note.isNotEmpty() ? gold : cream.withAlpha (0.5f));
     g.drawText (sub, x, 20, juce::jmax (0, tx + tw - x), 16, juce::Justification::centredLeft, true);
 }
 
@@ -414,7 +434,7 @@ void Collection::Map::paint (juce::Graphics& g)
         for (auto& e : owner.rows)
         {
             if (! e.measured || e.strong != (pass == 1)) continue;
-            const bool fav = owner.source->isFavourite (e.file);
+            const bool fav = owner.source->ratings().stars (e.file) >= 4;
             const auto pos = position (e);
             const float d = e.strong ? 10.0f : fav ? 9.0f : 7.0f;
             g.setColour (e.colour.withMultipliedAlpha (fav || e.strong ? 1.0f : 0.75f));

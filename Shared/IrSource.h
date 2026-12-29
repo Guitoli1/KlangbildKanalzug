@@ -119,8 +119,7 @@ public:
     }
     bool accepts (const juce::File& f) const override { return IrLibrary::isIrFile (f); }
     juce::String filePattern() const override { return "*.wav;*.aif;*.aiff;*.flac;*.kbmic"; }
-    bool isFavourite (const juce::File& f) const override { return IrLibrary::isFavourite (f); }
-    void toggleFavourite (const juce::File& f) override { IrLibrary::toggleFavourite (f); }
+    Ratings& ratings() const override { return IrLibrary::ratings(); }
     juce::String emptyText() const override { return juce::String::fromUTF8 ("Hier erscheint jede Box deiner Sammlung als Punkt. Wähle oben den Ordner mit deinen IRs."); }
     void paintZones (juce::Graphics& g, juce::Rectangle<float> r, VintageLookAndFeel& lnf) const override
     {

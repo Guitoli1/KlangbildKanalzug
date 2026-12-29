@@ -31,7 +31,8 @@ wird mit dem Song bzw. Preset gespeichert.
 - Oben auf ein Modul klicken → darunter erscheint seine vollständige Oberfläche (wie im Einzel-Plugin).
 - **Karte:** *Laden* in Duo, Box und NAM-Pedal öffnet deine Sammlung als Liste und Klangkarte. Ein Klick lädt sofort zum Probehören,
   *Übernehmen* behält die Wahl, *Abbrechen* holt das Vorige zurück. In der Rack-Ansicht genügt ein Klick auf den Dateinamen.
-  Ordner, Favoriten und Messungen sind dieselben wie in Klangbild Kompass und Klangbild Atlas.
+  Der Stern links in der Zeile öffnet Sterne und Notiz, danach lässt sich filtern, sortieren und suchen.
+  Ordner, Sterne, Notizen und Messungen sind dieselben wie in Klangbild Kompass und Klangbild Atlas.
 - **Passende Box:** In der Box-Karte steht oben, was mit deinem Amp am ehesten wie eine gut abgenommene Gitarre klingt – wahlweise
   *Ausgewogen*, *Setzt sich durch* oder *Rund und weich*. Das ist ein Vorschlag nach Frequenzgang, entscheiden sollte dein Ohr.
 

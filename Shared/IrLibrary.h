@@ -9,6 +9,7 @@
 #include "IrTools.h"
 #include "HiddenFiles.h"
 #include "MicSeries.h"
+#include "Ratings.h"
 
 struct IrEntry
 {
@@ -92,30 +93,9 @@ public:
         return file;
     }
     static kb::HiddenFiles& hidden() { static kb::HiddenFiles h (settings()); return h; }      // in Atlas aussortierte IRs
-    static bool isFavourite (const juce::File& f) { return favourites().count (f.getFullPathName()) > 0; }
-    static void toggleFavourite (const juce::File& f)
-    {
-        auto& s = favourites();
-        if (! s.erase (f.getFullPathName())) s.insert (f.getFullPathName());
-        juce::StringArray a;
-        for (auto& p : s) a.add (p);
-        settings().setValue ("favoriten", a.joinIntoString ("\n"));
-        settings().saveIfNeeded();
-    }
+    static kb::Ratings& ratings() { static kb::Ratings r (settings()); return r; }              // Sterne und Notizen, in allen Klangbild-Plugins dieselben
 
 private:
-    static std::set<juce::String>& favourites()
-    {
-        static std::set<juce::String> s = []
-        {
-            std::set<juce::String> r;
-            for (auto& p : juce::StringArray::fromLines (settings().getValue ("favoriten")))
-                if (p.isNotEmpty()) r.insert (p);
-            return r;
-        }();
-        return s;
-    }
-
     void run() override
     {
         std::vector<juce::File> files;

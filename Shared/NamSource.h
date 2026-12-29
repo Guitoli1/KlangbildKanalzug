@@ -111,8 +111,7 @@ public:
     }
     bool accepts (const juce::File& f) const override { return kompass::Library::isNamFile (f) && ! (pedal && gainrun::isSeriesFile (f)); }
     juce::String filePattern() const override { return pedal ? "*.nam" : "*.nam;*.kbgain"; }
-    bool isFavourite (const juce::File& f) const override { return kompass::Library::isFavourite (f); }
-    void toggleFavourite (const juce::File& f) override { kompass::Library::toggleFavourite (f); }
+    Ratings& ratings() const override { return kompass::Library::ratings(); }
     juce::String emptyText() const override
     {
         return juce::String::fromUTF8 (pedal ? "Hier erscheint jedes Pedal-Profil als Punkt. Wähle oben einen Ordner." : "Hier erscheint jedes Profil deiner Sammlung als Punkt. Wähle oben einen Ordner.");

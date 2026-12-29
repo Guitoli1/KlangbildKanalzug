@@ -8,6 +8,7 @@
 #include <set>
 #include "NamAnalysis.h"
 #include "GainSeries.h"
+#include "Ratings.h"
 
 namespace kompass
 {
@@ -109,30 +110,9 @@ public:
     std::atomic<int> version { 0 }, done { 0 }, total { 0 }, broken { 0 };
 
     static juce::PropertiesFile& settings() { return kompass::settings(); }
-    static bool isFavourite (const juce::File& f) { return favourites().count (f.getFullPathName()) > 0; }
-    static void toggleFavourite (const juce::File& f)
-    {
-        auto& s = favourites();
-        if (! s.erase (f.getFullPathName())) s.insert (f.getFullPathName());
-        juce::StringArray a;
-        for (auto& p : s) a.add (p);
-        settings().setValue ("favoriten", a.joinIntoString ("\n"));
-        settings().saveIfNeeded();
-    }
+    static kb::Ratings& ratings() { static kb::Ratings r (settings()); return r; }              // Sterne und Notizen, in allen Klangbild-Plugins dieselben
 
 private:
-    static std::set<juce::String>& favourites()
-    {
-        static std::set<juce::String> s = []
-        {
-            std::set<juce::String> r;
-            for (auto& p : juce::StringArray::fromLines (settings().getValue ("favoriten")))
-                if (p.isNotEmpty()) r.insert (p);
-            return r;
-        }();
-        return s;
-    }
-
     EntryPtr make (const juce::File& f, const Cache::Item* it) const
     {
         auto e = std::make_shared<Entry>();

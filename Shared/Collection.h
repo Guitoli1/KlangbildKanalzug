@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "VintageUI.h"
 #include "IrTools.h"
+#include "RatingUI.h"
 
 // Aufklappbares Sammlungs-Fenster: Liste, Klangkarte und Kurve aller Profile oder IRs eines Ordners.
 // Ein Klick lädt sofort zum Probehören, ÜBERNEHMEN behält die Wahl, ABBRECHEN stellt die vorige wieder her.
@@ -36,8 +37,7 @@ public:
     virtual void sortChosen (int) {}                                 // vor jedem Sortieren, auch bei „Name“
     virtual bool accepts (const juce::File&) const = 0;
     virtual juce::String filePattern() const = 0;
-    virtual bool isFavourite (const juce::File&) const = 0;
-    virtual void toggleFavourite (const juce::File&) = 0;
+    virtual Ratings& ratings() const = 0;                            // Sterne und Notizen
     virtual void paintZones (juce::Graphics&, juce::Rectangle<float> plot, VintageLookAndFeel&) const = 0;
     virtual juce::String emptyText() const = 0;
     virtual juce::String mapHint() const { return {}; }              // steht unter der Karte in der Mitte
@@ -68,6 +68,9 @@ public:
     void pick (const juce::File&);
     const std::vector<CollectionItem>& getRows() const { return rows; }
     void setSort (int mode);
+    int sortByStars() const { return sortBox.getNumItems() - 1; }    // letzter Eintrag
+    void setFilter (RatingFilter);
+    RatingPopup& getPopup() { return popup; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -115,6 +118,7 @@ private:
     void chooseFolder();
     void chooseFile();
     void rowMenu (int);
+    void rate (int row);
 
     VintageLookAndFeel& lnf;
     CollectionSource* source = nullptr;
@@ -130,6 +134,8 @@ private:
     Map map { *this };
     CurveView curveView { *this };
     std::unique_ptr<juce::FileChooser> chooser;
+    RatingFilter filter;
+    RatingPopup popup { lnf };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Collection)
 };
