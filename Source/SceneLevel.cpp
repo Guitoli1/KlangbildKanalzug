@@ -63,20 +63,22 @@ juce::AudioBuffer<float> testGuitar (double sr)
     return b;
 }
 
-LevelPlan planLevels (const std::array<Measured, 8>& m, const std::array<float, 8>& boost, int reference, double minOut, double maxOut)
+LevelPlan planLevels (const std::vector<Measured>& m, const std::vector<float>& boost, int reference, double minOut, double maxOut)
 {
+    const size_t count = m.size();
     LevelPlan p;
+    p.out.resize (count); p.missing.resize (count);
     std::vector<double> base;                                       // Lautheit ohne den gewünschten Zuschlag
-    for (size_t i = 0; i < 8; ++i) { p.out[i] = (float) m[i].out; if (m[i].ok) base.push_back (m[i].lufs - boost[i]); }
+    for (size_t i = 0; i < count; ++i) { p.out[i] = (float) m[i].out; if (m[i].ok) base.push_back (m[i].lufs - boost[i]); }
     if (base.empty()) return p;
     std::sort (base.begin(), base.end());
     double target = base[base.size() / 2];
-    if (juce::isPositiveAndBelow (reference, 8) && m[(size_t) reference].ok) target = m[(size_t) reference].lufs - boost[(size_t) reference];
+    if (juce::isPositiveAndBelow (reference, (int) count) && m[(size_t) reference].ok) target = m[(size_t) reference].lufs - boost[(size_t) reference];
 
     // So viel müsste jede Szene herunter, damit der Regler reicht und nichts übersteuert (höchstens −1 dBFS)
-    std::array<double, 8> excess {};
+    std::vector<double> excess (count);
     double least = 1.0e9, most = 0;
-    for (size_t i = 0; i < 8; ++i)
+    for (size_t i = 0; i < count; ++i)
         if (m[i].ok)
         {
             const double change = target + boost[i] - m[i].lufs;
@@ -85,7 +87,7 @@ LevelPlan planLevels (const std::array<Measured, 8>& m, const std::array<float, 
         }
     // Ein einzelner Ausreißer zieht die anderen höchstens 6 dB mit; er selbst bleibt dann leiser
     p.lowered = least + juce::jmin (6.0, most - least);
-    for (size_t i = 0; i < 8; ++i)
+    for (size_t i = 0; i < count; ++i)
         if (m[i].ok)
         {
             const double down = juce::jmax (p.lowered, excess[i]);
@@ -99,22 +101,34 @@ LevelPlan planLevels (const std::array<Measured, 8>& m, const std::array<float, 
 Leveler::Leveler (KanalzugAudioProcessor& p) : juce::Thread ("Klangbild Szenenpegel"), owner (p) {}
 Leveler::~Leveler() { stopThread (10000); cancelPendingUpdate(); }
 
-void Leveler::start()
+void Leveler::start (bool whole)
 {
     if (running) return;
+    result.clear(); done = 0;
+    auto add = [this] (int songIndex, const std::array<Scene, numScenes>& scenes)
+    {
+        for (int i = 0; i < numScenes; ++i) if (scenes[(size_t) i].used) { Measured m; m.song = songIndex; m.scene = i; result.push_back (m); }
+    };
+    if (whole) for (int i = 0; i < owner.numSongs(); ++i) add (i, owner.getSong (i).scenes);
+    else { std::array<Scene, numScenes> now; for (int i = 0; i < numScenes; ++i) now[(size_t) i] = owner.getScene (i); add (owner.currentSong(), now); }
+    total = (int) result.size();
+    if (total == 0) return;
     sr = owner.getSampleRate() > 0 ? owner.getSampleRate() : 48000.0;
     phrase = owner.recorder.latest();
     ownPlaying = phrase.getNumSamples() > 0;
     if (! ownPlaying) phrase = testGuitar (sr);
+    // Viele Szenen: Fünf Sekunden genügen, sonst dauert es zu lange
+    if (total > 12 && phrase.getNumSamples() > (int) (5.0 * sr)) phrase.setSize (1, (int) (5.0 * sr), true);
 
     juce::MemoryBlock state;
     owner.getStateInformation (state);
     copy = std::make_unique<KanalzugAudioProcessor>();
+    copy->freeze();
     copy->setStateInformation (state.getData(), (int) state.getSize());
     copy->tunerTap.open = false;
     copy->setPlayConfigDetails (2, 2, sr, 512);
     copy->setNonRealtime (true);                                    // Szenen sofort umschalten
-    result = {}; scene.store (-1); running = true;
+    scene.store (-1); song.store (-1); running = true;
     startThread (juce::Thread::Priority::low);
 }
 
@@ -124,10 +138,12 @@ void Leveler::run()
     juce::AudioBuffer<float> b (2, bs);
     juce::MidiBuffer midi;
     loudness::Meter meter;
-    for (int s = 0; s < numScenes && ! threadShouldExit(); ++s)
+    for (auto& r : result)
     {
-        if (! copy->getScene (s).used) continue;
-        scene.store (s);
+        if (threadShouldExit()) break;
+        const int s = r.scene;
+        song.store (r.song); scene.store (s);
+        if (r.song >= 0 && r.song != copy->currentSong()) copy->selectSong (r.song);
         // Szene übernehmen, dann alles leeren, damit nichts von der vorigen nachklingt
         copy->prepareToPlay (sr, bs);
         copy->selectScene (s);
@@ -144,11 +160,11 @@ void Leveler::run()
             peak = juce::jmax (peak, b.getMagnitude (0, bs));
             for (int i = 0; i < bs; ++i) meter.process (b.getSample (0, i), b.getSample (1, i), true);
         }
-        auto& r = result[(size_t) s];
         r.lufs = meter.integrated;
         r.peakDb = juce::Decibels::gainToDecibels ((double) peak, -200.0);
         r.out = copy->apvts.getRawParameterValue ("out")->load();
         r.ok = r.lufs > -65.0 && std::isfinite (r.lufs);
+        ++done;
     }
     if (! threadShouldExit()) triggerAsyncUpdate();
 }
@@ -156,7 +172,7 @@ void Leveler::run()
 void Leveler::handleAsyncUpdate()
 {
     stopThread (2000);
-    copy = nullptr; running = false; scene.store (-1);
+    copy = nullptr; running = false; scene.store (-1); song.store (-1);
     if (onDone) onDone (result);
 }
 } // namespace live

@@ -4,13 +4,14 @@
 #include "TunerPanel.h"
 #include "Scenes.h"
 #include "SceneLevel.h"
+#include "PresetBar.h"
 
 namespace kompass { class Probe; }
 
 // Der Kanalzug verkettet die Klangbild-Plugins als Module. Der Kalibrator steht immer vorn,
 // alle anderen Kacheln – feste Module und vier frei belegbare Pedal-Steckplätze – lassen sich
 // in der Oberfläche per Ziehen in jede Reihenfolge bringen.
-class KanalzugAudioProcessor : public juce::AudioProcessor, private juce::Timer
+class KanalzugAudioProcessor : public juce::AudioProcessor, public kb::PresetGuest, private juce::Timer
 {
 public:
     KanalzugAudioProcessor();
@@ -88,10 +89,10 @@ public:
     juce::File ampInUse();                                           // der hörbare Amp, für „Passt zum Amp“
     void makeStarterScenes();                                        // vier Vorschläge aus dem jetzigen Klang
     void setSceneBoost (int index, float db);                        // Zuschlag einer Szene (z. B. Solo +3 dB); ändert ihren Ausgangspegel mit
-    void levelScenes();                                              // alle Szenen gleich laut machen (läuft im Hintergrund)
+    void levelScenes (bool wholeSetlist = false);                    // alle Szenen gleich laut machen (läuft im Hintergrund)
     void undoLeveling();
     bool canUndoLeveling() const { return ! levelUndo.empty(); }
-    struct LevelReport { int version = 0; int scenes = 0; double biggest = 0, lowered = 0; int tooQuiet = -1; } levelReport;
+    struct LevelReport { int version = 0, scenes = 0, songs = 0; double biggest = 0, lowered = 0; int tooQuiet = -1, tooQuietSong = -1; } levelReport;
     live::PhraseRecorder recorder;                                   // die zuletzt gespielten Takte
     live::Leveler leveler { *this };
     const live::Scene& getScene (int index) const { return scenes[(size_t) index]; }
@@ -103,9 +104,55 @@ public:
     std::atomic<int> lastMidi { 0 };                                 // zuletzt empfangen, zur Anzeige
     std::atomic<int> midiCount { 0 }, tunerRequests { 0 };
 
+    //==========================================================================
+    // Setliste (alles vom Message-Thread aus). Ein Song hat eigene acht Szenen; die Szenen des laufenden Songs liegen in „scenes“,
+    // die Amps des nächsten und des vorigen Songs werden im Hintergrund schon geladen
+    static constexpr int maxSongs = 80;
+    int numSongs() const { return (int) songs.size(); }
+    int currentSong() const { return song; }                         // -1 = keine Setliste
+    const live::Song& getSong (int index);                           // mit den aktuellen Szenen
+    const live::Song& songInfo (int index) const { return songs[(size_t) index]; }     // nur Name, Notiz, Startszene
+    void startSetlist();                                             // die jetzigen Szenen werden Song 1
+    void endSetlist();                                               // die Szenen des laufenden Songs bleiben
+    int addSong (live::Song, int at = -1);                           // -1 = ans Ende; gibt den Platz zurück
+    void copySong (int index);
+    void removeSong (int index);
+    void moveSong (int from, int to);
+    void setSongText (int index, const juce::String& name, const juce::String& note);
+    void setSongStart (int scene);                                   // Startszene des laufenden Songs
+    void selectSong (int index);                                     // ruft gleich seine Startszene auf
+    void stepSong (int direction);
+    bool isSongReady (int index);                                    // Amps schon geladen?
+    static std::vector<live::Song> songsFromPreset (const juce::File&);
+    bool offerPreset (const juce::File&, juce::Component&, std::function<void()> load) override;
+    std::function<void()> onSongAdded;
+    int setlistVersion = 0;
+    void freeze() { stopTimer(); }                                   // für unsichtbare Kopien: kein Eigenleben
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    void timerCallback() override;   // Latenz melden, gewählte Pedaltypen bereitstellen
+    void timerCallback() override;
+    void housekeeping();             // Latenz melden, gewählte Pedaltypen bereitstellen
+    int ticks = 0;
+
+    std::vector<live::Song> songs;
+    int song = -1;
+    std::atomic<int> songSteps { 0 };                                // vom Fußschalter
+    std::atomic<int> songWanted { -1 };                              // vom Parameter „Song“
+    std::atomic<bool> songParamReset { true };
+    int lastSongParam = 0;                                           // Audio-Thread
+    juce::RangedAudioParameter* pSong = nullptr;
+    void showSongParameter();
+    void syncSong();                                                 // Szenen des laufenden Songs in die Liste zurückschreiben
+    void applySong();
+    void preloadSongs();                                             // je Aufruf höchstens eine Datei
+    std::array<juce::uint32, 2> neighbourRigs {};                    // Geräte, die ein Nachbar-Song brauchen wird
+    std::array<juce::String, 4> pedalFiles() const;
+    void setPedalFiles (const live::Song&);
+    static void sceneToXml (juce::XmlElement& parent, const live::Scene&, int index);
+    bool sceneFromXml (const juce::XmlElement&, std::array<live::Scene, live::numScenes>&) const;
+    void saveSetlist (juce::XmlElement&) const;
+    void loadSetlist (const juce::XmlElement&);
     juce::AudioProcessor* ensureSlotInstance (int slot, int type);
     static std::unique_ptr<juce::AudioProcessor> makeSlotProcessor (int type);
     static juce::uint64 pack (const Order&);
@@ -133,7 +180,7 @@ private:
     // Amps und Boxen: Jede Szene darf eigene haben. Gleiche Dateien teilen sich ein Duo bzw. eine Box, alles liegt
     // fertig geladen bereit. Vor dem Umschalten spielt sich das neue Gerät unhörbar mit den letzten 90 ms ein
     // (ein NAM-Modell braucht seine Vorgeschichte), erst dann wechselt die ganze Szene auf einmal.
-    static constexpr int maxRigs = 18;                               // 8 alte + 8 neue + das laufende + Reserve
+    static constexpr int maxRigs = 28;                               // 8 alte + 8 neue + das laufende, dazu die Nachbar-Songs
     struct Rigs
     {
         std::array<std::unique_ptr<juce::AudioProcessor>, maxRigs> inst;
@@ -187,8 +234,8 @@ private:
     juce::RangedAudioParameter* pWahParam = nullptr;
     std::array<int, 128> lastCc {};
     void compileScenes();
-    void setSceneOut (int index, float db);
-    std::map<int, float> levelUndo;                                  // Ausgangspegel vor dem Angleichen
+    void setSceneOut (int songIndex, int index, float db);
+    std::map<std::pair<int, int>, float> levelUndo;                                  // Ausgangspegel vor dem Angleichen
     void applyScene (int index, int n);                              // Audio-Thread
     void handleMidi (const juce::MidiBuffer&);                       // Audio-Thread
     void trigger (int action, int value);                            // Audio-Thread

@@ -1,5 +1,6 @@
 #include "KanalzugProcessor.h"
 #include "KanalzugEditor.h"
+#include <set>
 #include "ScaledEditor.h"
 
 #include "../Modules/Kal/PluginProcessor.h"
@@ -129,6 +130,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout KanalzugAudioProcessor::crea
     juce::StringArray sceneNames { juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x93")) };
     for (int i = 1; i <= live::numScenes; ++i) sceneNames.add ("Szene " + juce::String (i));
     l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "scene", 1 }, "Szene", sceneNames, 0));
+    l.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { "song", 1 }, "Song", 0, maxSongs, 0,
+        juce::AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return v == 0 ? juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x93")) : "Song " + juce::String (v); })));
     return l;
 }
 
@@ -160,32 +163,49 @@ KanalzugAudioProcessor::KanalzugAudioProcessor()
     pWah = apvts.getRawParameterValue ("wahpedal");
     pScene = apvts.getParameter ("scene");
     pWahParam = apvts.getParameter ("wahpedal");
+    pSong = apvts.getParameter ("song");
     for (int i = 0; i < live::numScenes; ++i) bindings[(size_t) i].store (live::Binding::pack (live::Binding::program, i));
     bindings[live::wahPedal].store (live::Binding::pack (live::Binding::controller, 11));
     lastCc.fill (0);
     setOrder (defaultOrder());
     activeOrder = orderPacked.load();
-    leveler.onDone = [this] (const std::array<live::Measured, 8>& m)
+    leveler.onDone = [this] (const std::vector<live::Measured>& m)
     {
-        std::array<float, 8> boost {};
-        for (int i = 0; i < live::numScenes; ++i) boost[(size_t) i] = scenes[(size_t) i].boost;
-        const auto plan = live::planLevels (m, boost, activeScene.load(), -24.0, 12.0);
-        levelUndo.clear();
-        levelReport = { levelReport.version + 1, 0, 0, plan.lowered, -1 };
-        for (int i = 0; i < live::numScenes; ++i)
+        syncSong();
+        std::vector<float> boost;
+        int reference = -1;
+        auto sceneOf = [this] (const live::Measured& x) -> live::Scene*
         {
-            if (! m[(size_t) i].ok || ! scenes[(size_t) i].used) continue;
-            const auto it = scenes[(size_t) i].values.find ("main/out");
-            if (it == scenes[(size_t) i].values.end()) continue;
-            levelUndo[i] = it->second;
-            ++levelReport.scenes;
-            if (const double d = plan.out[(size_t) i] - it->second; std::abs (d) > std::abs (levelReport.biggest)) levelReport.biggest = d;
-            if (plan.missing[(size_t) i] > 1.0 && (levelReport.tooQuiet < 0 || plan.missing[(size_t) i] > plan.missing[(size_t) levelReport.tooQuiet])) levelReport.tooQuiet = i;
-            setSceneOut (i, plan.out[(size_t) i]);
+            if (x.song >= 0 && x.song != song) return x.song < (int) songs.size() ? &songs[(size_t) x.song].scenes[(size_t) x.scene] : nullptr;
+            return &scenes[(size_t) x.scene];
+        };
+        for (auto& x : m)
+        {
+            const auto* s = sceneOf (x);
+            boost.push_back (s != nullptr ? s->boost : 0.0f);
+            if (x.scene == activeScene.load() && (x.song < 0 || x.song == song)) reference = (int) boost.size() - 1;
         }
+        const auto plan = live::planLevels (m, boost, reference, -24.0, 12.0);
+        levelUndo.clear();
+        levelReport = { levelReport.version + 1, 0, 0, 0, plan.lowered, -1, -1 };
+        std::set<int> done;
+        double worst = 1.0;
+        for (size_t i = 0; i < m.size(); ++i)
+        {
+            auto* s = sceneOf (m[i]);
+            if (! m[i].ok || s == nullptr || ! s->used) continue;
+            const auto it = s->values.find ("main/out");
+            if (it == s->values.end()) continue;
+            levelUndo[{ m[i].song, m[i].scene }] = it->second;
+            ++levelReport.scenes; done.insert (m[i].song);
+            if (const double d = plan.out[i] - it->second; std::abs (d) > std::abs (levelReport.biggest)) levelReport.biggest = d;
+            if (plan.missing[i] > worst) { worst = plan.missing[i]; levelReport.tooQuiet = m[i].scene; levelReport.tooQuietSong = m[i].song; }
+            setSceneOut (m[i].song, m[i].scene, plan.out[i]);
+        }
+        levelReport.songs = (int) done.size();
         compileScenes();
     };
-    startTimerHz (4);
+    startTimerHz (20);
 }
 
 KanalzugAudioProcessor::~KanalzugAudioProcessor()
@@ -310,9 +330,9 @@ void KanalzugAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     tunerTap.prepare (sr);
     recorder.prepare (sr);
     lastWah = pWah->load();
-    sceneParamReset.store (true);
+    sceneParamReset.store (true); songParamReset.store (true);
     for (auto& l : lines) { l.buf.setSize (2, juce::nextPowerOfTwo (maxBlock + (int) (0.1 * sr))); l.buf.clear(); l.pos = 0; }
-    timerCallback();
+    housekeeping();
     for (int i = 0; i < numItems; ++i) reserve[(size_t) i] = reserveWanted[(size_t) i].load();
 }
 
@@ -330,6 +350,15 @@ void KanalzugAudioProcessor::releaseResources()
 }
 
 void KanalzugAudioProcessor::timerCallback()
+{
+    if (const int d = songSteps.exchange (0); d != 0) stepSong (d);
+    if (const int w = songWanted.exchange (-1); w >= 0 && w != song) selectSong (w);
+    if (++ticks % 5 != 0) return;                                    // der Rest viermal je Sekunde
+    housekeeping();
+    preloadSongs();
+}
+
+void KanalzugAudioProcessor::housekeeping()
 {
     for (int s = 0; s < numSlots; ++s)
         ensureSlotInstance (s, slotType (numFixed + s));
@@ -395,6 +424,15 @@ void KanalzugAudioProcessor::updateLatency()
                 else
                     need = juce::jmax (need, latencyOf (item, ty != s.values.end() ? juce::roundToInt (ty->second) : 0));
             }
+        // Pedale der anderen Songs mitzählen, dann ändert ein Songwechsel in Logic nicht die Gesamtzeit
+        if (constant && isSlot (item))
+            for (int q = 0; q < (int) songs.size(); ++q)
+                for (auto& c : songs[(size_t) q].scenes)
+                {
+                    if (q == song || ! c.used) continue;
+                    const auto on = c.values.find ("main/" + onParamID (item)), ty = c.values.find ("main/" + typeParamID (item));
+                    if (on != c.values.end() && on->second > 0.5f && ty != c.values.end()) need = juce::jmax (need, latencyOf (item, juce::roundToInt (ty->second)));
+                }
         total += need;
         reserveWanted[(size_t) item].store (constant ? juce::jmin (need, (int) (0.09 * sr)) : 0);
     }
@@ -461,8 +499,10 @@ int KanalzugAudioProcessor::rigFor (int k, const std::array<juce::String, 2>& fi
         inUse |= r.busy.load();
     }
     int free = -1;
-    for (int i = 0; i < maxRigs && free < 0; ++i) if (r.inst[(size_t) i] != nullptr && (inUse & (1u << i)) == 0) free = i;
+    const auto soon = neighbourRigs[(size_t) k];                     // für den nächsten Song vorgeladen: nur im Notfall hergeben
+    for (int i = 0; i < maxRigs && free < 0; ++i) if (r.inst[(size_t) i] != nullptr && ((inUse | soon) & (1u << i)) == 0) free = i;
     for (int i = 0; i < maxRigs && free < 0; ++i) if (r.inst[(size_t) i] == nullptr) free = i;
+    for (int i = 0; i < maxRigs && free < 0; ++i) if ((inUse & (1u << i)) == 0) free = i;
     if (free < 0) return now;
 
     const juce::ScopedLock sl (prepareLock);
@@ -535,7 +575,7 @@ void KanalzugAudioProcessor::tidyRigs()
         {
             const juce::SpinLock::ScopedLockType sl (compiledLock);
             for (auto& c : compiled) if (c.used) inUse |= 1u << c.rig[(size_t) k];
-            inUse |= r.busy.load() | (1u << r.live.load());
+            inUse |= r.busy.load() | (1u << r.live.load()) | neighbourRigs[(size_t) k];
         }
         for (int i = 0; i < maxRigs; ++i)
         {
@@ -917,6 +957,14 @@ void KanalzugAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         lastSceneParam = sceneParam;
         if (sceneParam > 0) wantedScene.store (sceneParam - 1);
     }
+    // Song: der Fußschalter läuft über songSteps; hier Automation oder ein Controller von Logic
+    const int songParam = juce::roundToInt (pSong->convertFrom0to1 (pSong->getValue()));
+    if (songParamReset.exchange (false)) lastSongParam = songParam;
+    if (songParam != lastSongParam)
+    {
+        lastSongParam = songParam;
+        if (songParam > 0) songWanted.store (songParam - 1);
+    }
     if (const int w = wantedScene.load(); w >= 0) applyScene (w, n);
     else for (auto& r : rigs) r.target = -1;
 
@@ -1116,7 +1164,7 @@ std::map<juce::String, juce::RangedAudioParameter*> KanalzugAudioProcessor::scen
                     m[prefix + "/" + rp->paramID] = rp;
     };
     add (*this, "main");
-    m.erase ("main/scene"); m.erase ("main/wahpedal");
+    m.erase ("main/scene"); m.erase ("main/wahpedal"); m.erase ("main/song");
     for (int i = 0; i < numFixed; ++i)
         add (rigIndex (i) >= 0 ? *rigs[(size_t) rigIndex (i)].inst[(size_t) rig[(size_t) rigIndex (i)]] : *fixedFx[(size_t) i].processor, itemInfos()[(size_t) i].id);
     for (int s = 0; s < numSlots; ++s)
@@ -1135,7 +1183,7 @@ std::map<juce::String, juce::RangedAudioParameter*> KanalzugAudioProcessor::scen
 void KanalzugAudioProcessor::storeScene (int index, const juce::String& name)
 {
     auto& s = scenes[(size_t) index];
-    levelUndo.erase (index);
+    levelUndo.clear();
     s.values.clear();
     for (auto& [key, p] : sceneParameters (nullptr, { rigs[0].live.load(), rigs[1].live.load() }))
         s.values[key] = p->convertFrom0to1 (p->getValue());
@@ -1154,8 +1202,10 @@ void KanalzugAudioProcessor::storeScene (int index, const juce::String& name)
 }
 
 // Ausgangspegel einer gespeicherten Szene ändern; ist sie gerade aktiv, hört man es sofort
-void KanalzugAudioProcessor::setSceneOut (int index, float db)
+void KanalzugAudioProcessor::setSceneOut (int songIndex, int index, float db)
 {
+    if (juce::isPositiveAndBelow (songIndex, (int) songs.size())) songs[(size_t) songIndex].scenes[(size_t) index].values["main/out"] = db;
+    if (songIndex >= 0 && songIndex != song) return;
     scenes[(size_t) index].values["main/out"] = db;
     if (activeScene.load() == index)
         if (auto* p = apvts.getParameter ("out")) p->setValueNotifyingHost (p->convertTo0to1 (db));
@@ -1167,29 +1217,31 @@ void KanalzugAudioProcessor::setSceneBoost (int index, float db)
     db = juce::jlimit (-6.0f, 6.0f, db);
     const auto it = s.values.find ("main/out");
     if (! s.used || it == s.values.end()) return;
-    setSceneOut (index, juce::jlimit (-24.0f, 12.0f, it->second + db - s.boost));
+    setSceneOut (song, index, juce::jlimit (-24.0f, 12.0f, it->second + db - s.boost));
     s.boost = db;
     levelUndo.clear();
     compileScenes();
 }
 
-void KanalzugAudioProcessor::levelScenes()
+void KanalzugAudioProcessor::levelScenes (bool wholeSetlist)
 {
-    for (auto& s : scenes)
-        if (s.used) { leveler.start(); return; }
+    syncSong();
+    bool any = false;
+    for (auto& s : scenes) any = any || s.used;
+    if (wholeSetlist) for (auto& x : songs) any = any || x.firstScene() >= 0;
+    if (any) leveler.start (wholeSetlist && ! songs.empty());
 }
 
 void KanalzugAudioProcessor::undoLeveling()
 {
-    for (auto& [i, db] : levelUndo)
-        if (scenes[(size_t) i].used) setSceneOut (i, db);
+    for (auto& [at, db] : levelUndo) setSceneOut (at.first, at.second, db);
     levelUndo.clear();
     compileScenes();
 }
 
 void KanalzugAudioProcessor::clearScene (int index)
 {
-    levelUndo.erase (index);
+    levelUndo.clear();
     scenes[(size_t) index] = {};
     compileScenes();
     if (activeScene.load() == index) activeScene.store (-1);
@@ -1367,6 +1419,8 @@ void KanalzugAudioProcessor::trigger (int action, int value)
     else if (action == live::next)           step (+1);
     else if (action == live::previous)       step (-1);
     else if (action == live::tunerToggle)    tunerRequests.fetch_add (1);
+    else if (action == live::nextSong)       songSteps.fetch_add (1);
+    else if (action == live::previousSong)   songSteps.fetch_sub (1);
     else if (action == live::wahPedal)       pWahParam->setValueNotifyingHost ((float) value / 127.0f);
 }
 
@@ -1413,19 +1467,8 @@ void KanalzugAudioProcessor::saveScenes (juce::XmlElement& root) const
     juce::StringArray b;
     for (auto& v : bindings) b.add (juce::String (v.load()));
     e->setAttribute ("midi", b.joinIntoString (","));
-    for (int i = 0; i < live::numScenes; ++i)
-    {
-        const auto& s = scenes[(size_t) i];
-        if (! s.used) continue;
-        auto* c = e->createNewChildElement ("Scene");
-        c->setAttribute ("ampA", s.files[0]); c->setAttribute ("ampB", s.files[1]);
-        c->setAttribute ("boxA", s.files[2]); c->setAttribute ("boxB", s.files[3]);
-        if (s.boost != 0) c->setAttribute ("boost", s.boost);
-        c->setAttribute ("index", i); c->setAttribute ("name", s.name); c->setAttribute ("order", s.order);
-        juce::String t;
-        for (auto& [key, v] : s.values) t << key << "=" << juce::String (v, 5) << ";";
-        c->addTextElement (t);
-    }
+    for (int i = 0; i < live::numScenes; ++i) sceneToXml (*e, scenes[(size_t) i], i);
+    saveSetlist (root);
 }
 
 void KanalzugAudioProcessor::loadScenes (const juce::XmlElement& root)
@@ -1437,27 +1480,12 @@ void KanalzugAudioProcessor::loadScenes (const juce::XmlElement& root)
     {
         active = e->getIntAttribute ("active", -1);
         const auto b = juce::StringArray::fromTokens (e->getStringAttribute ("midi"), ",", "");
-        if (b.size() == live::numActions)
-            for (int i = 0; i < live::numActions; ++i) bindings[(size_t) i].store (b[i].getIntValue());
-        for (auto* c : e->getChildWithTagNameIterator ("Scene"))
-        {
-            const int i = c->getIntAttribute ("index", -1);
-            if (! juce::isPositiveAndBelow (i, live::numScenes)) continue;
-            auto& s = scenes[(size_t) i];
-            s.used = true; s.name = c->getStringAttribute ("name"); s.order = c->getStringAttribute ("order");
-            s.boost = juce::jlimit (-6.0f, 6.0f, (float) c->getDoubleAttribute ("boost", 0.0));
-            s.hasFiles = c->hasAttribute ("ampA");
-            s.files = { c->getStringAttribute ("ampA"), c->getStringAttribute ("ampB"), c->getStringAttribute ("boxA"), c->getStringAttribute ("boxB") };
-            if (! s.hasFiles)                           // ältere Fassung: ein Amp und eine Box für alle Szenen
-            {
-                const auto fd = filesOf (*fixedProcessor (duo)), fb = filesOf (*fixedProcessor (box));
-                s.files = { fd[0], fd[1], fb[0], fb[1] }; s.hasFiles = true;
-            }
-            for (const auto& pair : juce::StringArray::fromTokens (c->getAllSubText(), ";", ""))
-                if (pair.contains ("="))
-                    s.values[pair.upToFirstOccurrenceOf ("=", false, false).trim()] = pair.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
-        }
+        // Ältere Fassungen kannten die Fußschalter für Songs noch nicht
+        if (b.size() >= live::nextSong)
+            for (int i = 0; i < juce::jmin (b.size(), (int) live::numActions); ++i) bindings[(size_t) i].store (b[i].getIntValue());
+        for (auto* c : e->getChildWithTagNameIterator ("Scene")) sceneFromXml (*c, scenes);
     }
+    loadSetlist (root);
     compileScenes();
     activeScene.store (juce::isPositiveAndBelow (active, live::numScenes) && scenes[(size_t) active].used ? active : -1);
     wantedScene.store (-1);

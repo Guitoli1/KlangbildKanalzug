@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(KlangbildKanalzug VERSION 1.9.0)
+project(KlangbildKanalzug VERSION 1.10.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,6 +61,8 @@ target_sources(KlangbildKanalzug PRIVATE
     Source/KanalzugRack.cpp
     Source/LiveView.cpp
     Source/SceneLevel.cpp
+    Source/Setlist.cpp
+    Source/SetlistView.cpp
     Shared/PanelEditor.cpp
     Shared/RackView.cpp
     Shared/Collection.cpp

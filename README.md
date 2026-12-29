@@ -91,18 +91,38 @@ Pedaltypen, Reihenfolge, Ausgangspegel). Umgeschaltet wird ohne Pause und ohne K
   gespielt, nimmt er eine eingebaute Testgitarre. 20 s lang lässt sich das Ergebnis mit *RÜCKGÄNGIG* zurücknehmen.
 - **Zuschlag:** Mit – und + bekommt die gewählte Szene bis zu 6 dB mehr oder weniger, z. B. +3 dB fürs Solo. Das Angleichen behält ihn bei.
 - **Fußschalter:** Programmwechsel 1–8 rufen sofort die Szenen 1–8 auf. Andere Schalter: *MIDI LERNEN* → Feld antippen → Schalter treten.
-  Auch lernbar: nächste/vorige Szene, Stimmgerät, Wah-Pedal (ab Werk CC 11). Der Schalter muss als *Taster* arbeiten
+  Auch lernbar: nächste/vorige Szene, nächster/voriger Song, Stimmgerät, Wah-Pedal (ab Werk CC 11). Der Schalter muss als *Taster* arbeiten
   (beim Treten 127, beim Loslassen 0).
 - **In Logic:** Logic gibt normalen Effekten kein MIDI. Dort schaltest du über den Parameter **Szene** um – per Automation oder
   mit einem Fußschalter über Logics Controller-Zuweisungen (Parameter anfassen, ⌘L, Schalter treten).
 - **Als eigenes Programm:** *Klangbild Kanalzug Live* (kommt mit dem Klangbild-Installer) läuft ohne Logic. Unter *Options → Audio/MIDI Settings*
-  das Interface wählen, den Fußschalter anhaken, *Mute audio input* ausschalten, Puffer auf 64 oder 128. Tasten: 1–8 Szenen, ←/→ weiter, T Stimmgerät.
+  das Interface wählen, den Fußschalter anhaken, *Mute audio input* ausschalten, Puffer auf 64 oder 128. Tasten: 1–8 Szenen, ←/→ Szene, ↑/↓ Song, T Stimmgerät.
 - **Eigener Amp und eigene Box je Szene:** Am schnellsten über **AMP / BOX**: Feld antippen, Amp oder Box aus der Karte wählen, *Übernehmen* – fertig. Oder von Hand: Lade im Duo und in der Box, was du willst, und drück *SPEICHERN* – die Szene merkt sich ihre
   NAM-Profile und IRs. Die Amp-Namen stehen auf dem Feld. Alles liegt fertig geladen bereit; beim Umschalten klingt die alte Szene noch
   einen kurzen Moment weiter, bis sich der neue Amp eingespielt hat (je nach Rechner etwa 15 bis 90 ms), dann wechselt alles auf einmal.
   Szenen mit gleichem Amp schalten sofort um.
 - Tauschst du in einer Szene den Amp, gilt das nur für sie und erst nach *SPEICHERN*. Für alle auf einmal: Rechtsklick auf das Feld →
   *Amp und Box dieser Szene in alle Szenen übernehmen*. Ältere Projekte behalten in allen Szenen ihren bisherigen Amp.
+
+## SETLISTE: der ganze Abend
+
+*SETLISTE ANLEGEN* in der Live-Ansicht macht aus den jetzigen Szenen den ersten Song. Jeder weitere Song hat seine eigenen acht Szenen.
+Oben stehen groß der Titel und deine Notiz, daneben, was danach kommt.
+
+![Setliste](docs/setliste.png)
+
+- **Songs hinzufügen:** *+ SONG* → leer, als Kopie vom laufenden Song oder aus einem deiner Kanalzug-Presets. Doppelklick ändert Name und Notiz
+  (Kapo, Stimmung, Einsatz), Ziehen die Reihenfolge, Rechtsklick kopiert und entfernt.
+- **Weiterschalten:** Song antippen, Pfeile oben oder *NÄCHSTER SONG / VORIGER SONG* per Fußschalter (*MIDI LERNEN*). Im eigenen Programm auch mit
+  Bild auf/ab oder ↑/↓, so melden sich viele Umblätter-Pedale. In Logic geht es über den Parameter **Song**.
+- **Ohne Pause:** Während ein Song läuft, lädt der Kanalzug schon die Amps, Boxen und Pedale vom nächsten und vom vorigen. In der Liste steht dann
+  *danach, bereit*. Der alte Klang bleibt stehen, bis der neue eingespielt ist (rund 0,1 s).
+- **Womit ein Song beginnt:** mit der ersten belegten Szene. Andere Wahl: Rechtsklick auf das Feld → *Mit dieser Szene beginnt der Song*.
+- **Alle Songs gleich laut:** Spiel ein paar Takte, dann *GLEICH LAUT* in der Setliste. Alle Szenen aller Songs werden gemessen und auf die Lautstärke
+  der gerade aktiven Szene gebracht. Zuschläge fürs Solo bleiben. *RÜCKGÄNGIG* gibt es auch hier.
+- **Speichern:** Wie bei den Szenen gilt eine Änderung erst nach *SPEICHERN*. Die Setliste steckt im Projekt und in jedem Preset, das du oben mit
+  *Sichern* ablegst. So kommt sie auch von Logic in das eigene Programm. Wählst du ein Preset ohne Setliste, fragt der Kanalzug,
+  ob es als Song dazukommen oder alles ersetzen soll.
 
 ## Klangbild Drive
 

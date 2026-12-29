@@ -10,7 +10,7 @@ namespace live
 constexpr int numScenes = 8;
 
 // Was ein Fußschalter auslösen kann
-enum Action { scene1 = 0, next = numScenes, previous, tunerToggle, wahPedal, numActions };
+enum Action { scene1 = 0, next = numScenes, previous, tunerToggle, wahPedal, nextSong, previousSong, numActions };
 
 // Eine Zuordnung, gepackt in eine Zahl: Art · 1000 + Nummer. 0 = keine
 struct Binding
@@ -41,6 +41,22 @@ struct Scene
     bool hasFiles = false;                      // Szenen aus älteren Fassungen kannten nur einen Amp für alle
     float boost = 0;                            // gewollter Zuschlag in dB, z. B. fürs Solo (steckt schon in „out“)
     std::map<juce::String, float> values;      // "main/on_drive", "drive/tone", "s1.wah/pedal" …
+};
+
+// Ein Song der Setliste: acht eigene Szenen, dazu Name und Notiz für die Bühne
+struct Song
+{
+    juce::String name, note;                    // Notiz: Stimmung, Kapo, Einsatz …
+    int start = -1;                             // mit dieser Szene geht es los, -1 = mit der ersten belegten
+    std::array<Scene, numScenes> scenes;
+    std::array<juce::String, 4> pedals;         // Dateien der NAM-Pedale je Steckplatz (gelten für alle Szenen des Songs)
+
+    int firstScene() const
+    {
+        if (juce::isPositiveAndBelow (start, numScenes) && scenes[(size_t) start].used) return start;
+        for (int i = 0; i < numScenes; ++i) if (scenes[(size_t) i].used) return i;
+        return -1;
+    }
 };
 
 // Dieselbe Szene fertig aufgelöst für den Audio-Thread

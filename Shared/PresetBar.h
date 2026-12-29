@@ -3,6 +3,13 @@
 
 namespace kb
 {
+// Ein Plugin, das beim Wählen eines Presets mitreden will (Kanalzug mit Setliste): true = es kümmert sich selbst darum
+struct PresetGuest
+{
+    virtual ~PresetGuest() = default;
+    virtual bool offerPreset (const juce::File&, juce::Component& at, std::function<void()> load) = 0;
+};
+
 // Gemeinsame Preset-Ablage aller Klangbild-Plugins.
 // Ein Preset ist der komplette Zustand eines Plugins (bzw. eines Kanalzug-/Drums-Moduls) als Datei in
 //   ~/Library/Application Support/Klangbild/Presets/<Name>/<Preset>.kbpreset
@@ -193,7 +200,16 @@ private:
     {
         const int i = box.getSelectedId() - 1;
         if (juce::isPositiveAndBelow (i, files.size()))
-            loadPreset (files[i]);
+        {
+            const auto f = files[i];
+            if (auto* g = dynamic_cast<PresetGuest*> (processor))
+                if (g->offerPreset (f, box, [safe = juce::Component::SafePointer<PresetBar> (this), f] { if (safe != nullptr) safe->loadPreset (f); }))
+                {
+                    refresh();                       // Auswahl zeigt wieder das zuletzt geladene
+                    return;
+                }
+            loadPreset (f);
+        }
     }
 
     void askSave()
