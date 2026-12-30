@@ -5,6 +5,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "EQDsp.h"
 #include "IrLibrary.h"
+#include "Speaker.h"
 
 class BoxAudioProcessor : public juce::AudioProcessor
 {
@@ -57,6 +58,7 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<float> vuL { 0 }, vuR { 0 }, meterL { 0 }, meterR { 0 };
+    std::atomic<float> speakerWork { 0 }, speakerCone { 0 };         // Lebendige Box: gibt nach (dB), größte Auslenkung seit dem letzten Lesen
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -87,11 +89,13 @@ private:
     std::atomic<float>* pPhaseB = nullptr; std::atomic<float>* pAlign = nullptr;
     std::atomic<float>* pLow = nullptr;    std::atomic<float>* pHigh = nullptr;
     std::atomic<float>* pOut = nullptr;    std::atomic<float>* pMic = nullptr;
+    std::atomic<float>* pLife = nullptr;
 
     juce::SmoothedValue<float> smA, smB, smBlend, smOut;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> smLow, smHigh;
     eq::Coeffs hpC, lpC;
     eq::BiquadState hpS[2], lpS[2];
+    std::array<speaker::Driver, 2> driver;
 
     juce::AudioBuffer<float> bufA, bufB;
     float vuStateL = 0, vuStateR = 0, vuCoef = 0.001f;

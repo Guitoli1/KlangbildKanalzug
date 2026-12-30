@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "GainSeries.h"
 #include "SwapFade.h"
+#include "Touch.h"
 
 class DuoAudioProcessor : public juce::AudioProcessor
 {
@@ -39,8 +40,12 @@ public:
     bool loadModel (int slot, const juce::File& file, juce::String& error);
     void clearModel (int slot);
 
-    struct SlotInfo { bool loaded = false; juce::String name, details, error; juce::File file; int steps = 0; };   // steps > 0: Gain-Reihe
+    struct SlotInfo { bool loaded = false; juce::String name, details, error; juce::File file; int steps = 0; bool a2 = false; };   // steps > 0: Gain-Reihe
     SlotInfo getSlotInfo (int slot) const;
+    // Sparen: A2-Profile rechnen mit ihrer kleinen Fassung. Gilt für beide Kanäle, andere Profile bleiben, wie sie sind
+    void setSaving (bool);
+    bool isSaving() const { return saving; }
+    std::function<void (bool)> onSaving;                             // der Kanalzug stellt damit alle seine Amps um
     bool hasGain (int slot) const { return gainSteps[(size_t) slot].load() > 1; }
     std::atomic<int> modelVersion { 0 };   // ändert sich, wenn ein Modell geladen/entfernt wurde
 
@@ -50,6 +55,16 @@ public:
     // Ein Modell, das der Mischregler ganz ausblendet, schläft nach 2 s und spart seine Rechenleistung.
     // keepAwake verhindert das (der Kanalzug setzt es, wenn eine Szene dieses Modell braucht).
     std::array<std::atomic<bool>, 2> keepAwake {};
+
+    // Anschlag steuert A/B
+    bool isTouchOn() const { return pTouch->load() > 0.5f; }
+    std::atomic<float> touchLevel { -100.0f }, touchAt { 0.0f };     // Stärke des letzten Anschlags in dBFS, Stellung 0 (A) … 1 (B)
+    touch::Learner learner;
+    // Im Kanalzug stecken oft Pedale und Kompressor davor: Er gibt hier die unbearbeitete Gitarre für den nächsten Block mit (Audio-Thread)
+    void setTouchInput (const float* x, int n) { touchIn = x; touchLen = n; }
+    void startLearning();                                            // Message-Thread
+    // Wenn fertig gelernt: Regler stellen. Gibt die Meldung zurück, sonst leer
+    juce::String finishLearning();
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -66,12 +81,18 @@ private:
     std::atomic<float>* pPhaseB = nullptr; std::atomic<float>* pNorm = nullptr;
     std::atomic<float>* pOut = nullptr;
     std::array<std::atomic<float>*, 2> pGain {};
+    std::atomic<float>* pTouch = nullptr; std::atomic<float>* pTouchThr = nullptr;
+    std::atomic<float>* pTouchWidth = nullptr; std::atomic<float>* pTouchRel = nullptr;
+    void setParam (const char* id, float value);
     std::array<std::atomic<int>, 2> gainSteps {};
 
     struct Sleep { bool asleep = false; int idle = 0, warm = 0; };
     std::array<Sleep, 2> rest;                     // Audio-Thread
     std::array<kb::SwapFade, 2> swapFade;          // Modellwechsel ohne Knacken
-    juce::SmoothedValue<float> smIn, smA, smB, smBlend, smOut;
+    juce::SmoothedValue<float> smIn, smA, smB, smBlend, smOut, smTouch;
+    touch::Follower follower;
+    const float* touchIn = nullptr; int touchLen = 0;
+    std::vector<float> rawIn, heardA, heardB;      // für den Anschlag und zum Lernen
 
     // Arbeitspuffer (double, weil NAM mit double rechnet)
     std::vector<double> inD, outA, outB;
@@ -98,6 +119,7 @@ private:
     bool gateIsOpen = false;
 
     float vuStateL = 0, vuStateR = 0, vuCoef = 0.001f;
+    bool saving = false;
     double sr = 48000.0;
     int maxBlock = 512;
 

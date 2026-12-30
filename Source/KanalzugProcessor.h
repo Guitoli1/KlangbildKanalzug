@@ -203,10 +203,17 @@ private:
     void setFiles (juce::AudioProcessor&, const std::array<juce::String, 2>&);
     int rigFor (int k, const std::array<juce::String, 2>& files, const std::array<int, live::numScenes>& taken);
     void tidyRigs();                                                 // nicht mehr gebrauchte Modelle freigeben
+    static bool usesTouch (const live::Scene&);
+    void setSaving (bool);
+    bool saving = false;                                             // A2-Profile mit weniger Rechenleistung
     void processRigs (int item, juce::AudioBuffer<float>&, int n);   // Audio-Thread
     bool warmUp (int k, const live::Compiled&, int n, bool allAtOnce);
     void playIn (int k, int maxSamples);
-    void runRig (int k, int index, juce::AudioBuffer<float>&, int n);
+    void runRig (int k, int index, juce::AudioBuffer<float>&, int n, const float* played);
+    // Die unbearbeitete Gitarre, zeitgleich mit dem, was beim Duo ankommt (für „Anschlag steuert A/B“)
+    std::vector<float> guitar, guitarNow;
+    juce::int64 guitarAt = 0;
+    void readGuitar (int n);
     std::array<juce::String, 4> knownFiles;                          // Dateien des laufenden Geräts beim letzten Blick
 
     // Gleichbleibende Verzögerung: Jeder Platz hält so viel frei, wie das langsamste Modul braucht, das eine Szene dort nutzt

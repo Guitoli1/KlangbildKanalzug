@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "VintageUI.h"
 #include "NamSource.h"
+#include "TouchPanel.h"
 
 class DuoAudioProcessorEditor : public juce::AudioProcessorEditor,
                                 public juce::FileDragAndDropTarget,
@@ -45,7 +46,8 @@ private:
 
     std::vector<std::unique_ptr<Knob>> knobs;
     Knob *inKnob = nullptr, *gateKnob = nullptr, *levelA = nullptr, *levelB = nullptr, *gainA = nullptr, *gainB = nullptr, *blendKnob = nullptr, *outKnob = nullptr;
-    juce::ToggleButton modeSwitch, phaseSwitch, normSwitch;
+    juce::ToggleButton modeSwitch, phaseSwitch, normSwitch, saveSwitch;
+    juce::Rectangle<int> saveLabel;
     std::vector<std::unique_ptr<ButtonAttachment>> buttonAttachments;
     std::array<juce::TextButton, 2> loadButtons, clearButtons;
     // Karte aller Profile; die Sammlung teilen sich alle Fenster dieses Plugins
@@ -65,7 +67,9 @@ private:
 
     std::array<DuoAudioProcessor::SlotInfo, 2> info;
     int lastVersion = -1, dragSlot = -1;
-    bool lastGate = true;
+    bool lastGate = true, lastTouch = false;
+    TouchPanel touchPanel { proc, lnf };
+    juce::TooltipWindow tooltips { this, 700 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DuoAudioProcessorEditor)
 };

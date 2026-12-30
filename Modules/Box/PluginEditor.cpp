@@ -39,6 +39,7 @@ BoxAudioProcessorEditor::BoxAudioProcessorEditor (BoxAudioProcessor& p)
         addAndMakeVisible (cb);
     }
 
+    addAndMakeVisible (speakerPanel);
     addAndMakeVisible (vuLeft);
     addAndMakeVisible (vuRight);
 
@@ -262,7 +263,7 @@ void BoxAudioProcessorEditor::paint (juce::Graphics& g)
     g.setColour (logo.withAlpha (0.4f));
     g.setFont (lnf.labelFontRegular (12.0f));
     juce::String hint = juce::String (juce::CharPointer_UTF8 ("IR-Dateien (WAV, AIFF, FLAC) einfach auf Kanal A oder B ziehen \xc2\xb7 hinter Klangbild Duo einsetzen"));
-    g.drawText (hint, juce::Rectangle<float> (44.0f, 118.0f, 520.0f, 16.0f), juce::Justification::centredLeft);
+    g.drawFittedText (hint, 44, 112, 240, 32, juce::Justification::topLeft, 2, 1.0f);
 
     // Frontplatte
     const auto fp = faceplate.toFloat();
@@ -354,6 +355,7 @@ void BoxAudioProcessorEditor::resized()
     const int W = getWidth();
     vuRight.setBounds (W - 36 - 200, 20, 200, 130);
     vuLeft.setBounds (W - 36 - 200 - 16 - 200, 20, 200, 130);
+    speakerPanel.setBounds (292, 16, 346, 138);
 
     faceplate = { 24, 178, W - 48, 362 };
     auto inner = faceplate.reduced (24, 14);

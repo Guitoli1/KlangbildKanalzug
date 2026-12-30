@@ -120,22 +120,23 @@ inline bool isSeriesFile (const juce::File& f) { return f.hasFileExtension ("kbg
 class GainSlot : public NamSlot
 {
 public:
-    static std::unique_ptr<NamSlot> load (const juce::File& file, double hostRate, int maxBlock, juce::String& error)
+    static std::unique_ptr<NamSlot> load (const juce::File& file, double hostRate, int maxBlock, juce::String& error, bool slim = false)
     {
         Series s;
         if (! Series::load (file, s)) { error = "Gain-Reihe konnte nicht gelesen werden"; return nullptr; }
-        return create (s, file, hostRate, maxBlock, error);
+        return create (s, file, hostRate, maxBlock, error, slim);
     }
 
-    static std::unique_ptr<NamSlot> create (const Series& s, const juce::File& file, double hostRate, int maxBlock, juce::String& error)
+    static std::unique_ptr<NamSlot> create (const Series& s, const juce::File& file, double hostRate, int maxBlock, juce::String& error, bool slim = false)
     {
         if (s.isEmpty()) return nullptr;
         auto r = std::make_unique<GainSlot>();
         for (auto& st : s.steps)
         {
             Unit u;
-            u.nam = NamSlot::load ([&st] { const auto json = nlohmann::json::parse (st.json); return nam::get_dsp (json); }, file, hostRate, maxBlock, error);
+            u.nam = NamSlot::load ([&st] { const auto json = nlohmann::json::parse (st.json); return nam::get_dsp (json); }, file, hostRate, maxBlock, error, slim);
             if (u.nam == nullptr) return nullptr;
+            r->a2 = r->a2 || u.nam->a2;
             u.m = st.m;
             r->units.push_back (std::move (u));
         }
@@ -343,9 +344,9 @@ private:
 };
 
 // Lädt ein einzelnes Profil oder eine Gain-Reihe
-inline std::unique_ptr<NamSlot> loadAmp (const juce::File& f, double hostRate, int maxBlock, juce::String& error)
+inline std::unique_ptr<NamSlot> loadAmp (const juce::File& f, double hostRate, int maxBlock, juce::String& error, bool slim = false)
 {
-    return isSeriesFile (f) ? GainSlot::load (f, hostRate, maxBlock, error) : NamSlot::load (f, hostRate, maxBlock, error);
+    return isSeriesFile (f) ? GainSlot::load (f, hostRate, maxBlock, error, slim) : NamSlot::load (f, hostRate, maxBlock, error, slim);
 }
 inline bool isAmpFile (const juce::String& path) { return path.endsWithIgnoreCase (".nam") || path.endsWithIgnoreCase (".kbgain"); }
 } // namespace gainrun

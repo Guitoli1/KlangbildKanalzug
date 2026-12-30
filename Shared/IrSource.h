@@ -4,10 +4,12 @@
 #include "IrLibrary.h"
 #include "NamData.h"
 #include "BoxFit.h"
+#include "MixFit.h"
 
 namespace kb
 {
-// Boxen-IRs für das Sammlungs-Fenster. Ist der Amp davor vermessen, lässt sich nach „Passt zum Amp“ sortieren.
+// Boxen-IRs für das Sammlungs-Fenster. Ist der Amp davor vermessen, lässt sich nach „Passt zum Amp“ sortieren,
+// kennt Atlas den Song, auch nach „Passt in den Mix“.
 class IrSource : public CollectionSource
 {
 public:
@@ -26,6 +28,7 @@ public:
     {
         asked = juce::File();
         updateAmp();
+        updateMix();
         IrLibrary::hidden().reload();
         if (lib.getRoot() != juce::File()) return;
         IrLibrary::settings().reload();
@@ -34,6 +37,7 @@ public:
     int version() override
     {
         if (++calls % 8 == 0 && ! ampKnown) updateAmp();             // wird vielleicht gerade noch vermessen
+        if (calls % 32 == 0) updateMix();                            // in Atlas gerade ein anderer Song?
         return lib.version.load() * 4096 + ampVersion * 2 + (lib.isScanning() ? 1 : 0);
     }
     juce::String state (int shown) const override
@@ -48,7 +52,9 @@ public:
             s = (shown < n ? juce::String (shown) + " von " : juce::String()) + juce::String (n) + " IRs";
             if (hiddenCount > 0) s << u (" · ") << hiddenCount << " ausgeblendet";
         }
-        if (ampKnown && ampHasCab)   s << u ("  ·  Achtung: In „") << amp.getFileNameWithoutExtension() << u ("“ steckt schon eine Box");
+        if (mode == mixMode && ! mix.ok) return u ("Leg erst in Klangbild Atlas den Song fest (Passt in den Mix)");
+        if (mode == mixMode)         s << u ("  ·  Song: ") << mix.name;
+        else if (ampKnown && ampHasCab)   s << u ("  ·  Achtung: In „") << amp.getFileNameWithoutExtension() << u ("“ steckt schon eine Box");
         else if (ampKnown)           s << "  " << u ("·  Amp: ") << amp.getFileNameWithoutExtension();
         else if (amp != juce::File() && measureAmp) s << u ("  ·  Amp wird vermessen …");
         else                         s << u ("  ·  Amp unbekannt: in Duo oder Kompass einmal aus der Karte laden");
@@ -102,18 +108,20 @@ public:
     }
     juce::StringArray sortNames() const override
     {
-        return { "Name", "Passt zum Amp", "Dunkel zuerst", "Hell zuerst", "Bauchig zuerst", juce::String::fromUTF8 ("Ähnlich wie jetzt") };
+        return { "Name", "Passt zum Amp", "Dunkel zuerst", "Hell zuerst", "Bauchig zuerst", juce::String::fromUTF8 ("Ähnlich wie jetzt"), "Passt in den Mix" };
     }
     int defaultSort() const override { return ampKnown ? 1 : 0; }
-    void prepareSort (std::vector<CollectionItem>& v, int mode, const juce::File& current) override
+    void sortChosen (int m) override { mode = m; }
+    void prepareSort (std::vector<CollectionItem>& v, int m, const juce::File& current) override
     {
+        if (inMix()) { rankInMix (v); return; }
         const CollectionItem* now = nullptr;
         for (auto& i : v) if (i.file == current) now = &i;
         const auto like = now != nullptr ? now->curve : irtools::Curve {};
         for (auto& i : v)
         {
             const auto f = fits.find (i.file.getFullPathName());
-            i.key = mode == 1 ? (f != fits.end() ? f->second : 0.0f) : mode == 2 ? i.x : mode == 3 ? -i.x : mode == 4 ? -i.y
+            i.key = m == 1 ? (f != fits.end() ? f->second : 0.0f) : m == 2 ? i.x : m == 3 ? -i.x : m == 4 ? -i.y
                   : now != nullptr ? irtools::distance (i.curve, like) : 0.0f;
         }
     }
@@ -133,7 +141,11 @@ public:
         g.drawText ("bauchig", r.reduced (8.0f, 3.0f), juce::Justification::topLeft);
         g.drawText ("schlank", r.reduced (8.0f, 3.0f), juce::Justification::bottomLeft);
     }
-    juce::String mapHint() const override { return ampKnown ? juce::String::fromUTF8 ("Grün: passt am besten zu deinem Amp") : juce::String(); }
+    juce::String mapHint() const override
+    {
+        if (inMix()) return juce::String::fromUTF8 ("Grün: füllt die Lücken in „") + mix.name + juce::String::fromUTF8 ("“ am besten");
+        return ampKnown ? juce::String::fromUTF8 ("Grün: passt am besten zu deinem Amp") : juce::String();
+    }
     juce::StringArray targetNames() const override { return { "Ausgewogen", "Setzt sich durch", "Rund und weich" }; }
     int getTarget() const override { return wanted; }
     void setTarget (int t) override
@@ -141,13 +153,49 @@ public:
         wanted = juce::jlimit (0, (int) boxfit::numTargets - 1, t);
         ++ampVersion;
     }
-    const irtools::Curve* targetCurve() const override { return ampKnown ? &boxfit::target (wanted) : nullptr; }
-    irtools::Curve shownCurve (const CollectionItem& i) const override { return ampKnown ? boxfit::combine (ampCurve, i.curve) : i.curve; }
-    juce::String curveTitle() const override { return ampKnown ? "AMP + BOX  /  GESTRICHELT: ZIELKLANG" : "KLANG DER BOX"; }
+    const irtools::Curve* targetCurve() const override { return inMix() && judge != nullptr ? &song : ampKnown ? &boxfit::target (wanted) : nullptr; }
+    irtools::Curve shownCurve (const CollectionItem& i) const override
+    {
+        if (inMix() && judge != nullptr) { auto c = judge->guitar (i.curve); for (float& v : c) v -= songMean; return c; }
+        return ampKnown ? boxfit::combine (ampCurve, i.curve) : i.curve;
+    }
+    juce::String curveTitle() const override { return inMix() ? "GITARRE IM SONG  /  GESTRICHELT: SONG" : ampKnown ? "AMP + BOX  /  GESTRICHELT: ZIELKLANG" : "KLANG DER BOX"; }
 
     bool knowsAmp() const { return ampKnown; }
 
 private:
+    static constexpr int mixMode = 6;
+    bool inMix() const { return mode == mixMode && mix.ok; }
+    void updateMix()
+    {
+        const auto t = mixfit::Mix::file().getLastModificationTime();
+        if (t == mixTime) return;
+        mixTime = t; mix = mixfit::Mix::load();
+        ++ampVersion;
+    }
+    void rankInMix (std::vector<CollectionItem>& v)
+    {
+        std::vector<const irtools::Curve*> c;
+        for (auto& i : v) c.push_back (&i.curve);
+        judge = std::make_unique<mixfit::Judge> (mix, mixfit::beforeBox (ampKnown ? &ampCurve : nullptr), c);
+        song = judge->songCurve();
+        songMean = irtools::bandMean (song, 100, 5000);
+        for (float& x : song) x -= songMean;
+        const auto tone = ampKnown ? ampCurve : mixfit::averageAmp();
+        std::vector<float> s;
+        for (auto& i : v) { i.key = judge->rate (i.curve, boxfit::deviation (tone, i.curve, wanted)); s.push_back (i.key); }
+        if (s.empty()) return;
+        std::sort (s.begin(), s.end());
+        auto limit = [&s] (double part) { return s[(size_t) juce::jmin ((double) s.size() - 1.0, part * (double) s.size())]; };
+        const float a = limit (0.05), b = limit (0.25), d = limit (0.5);
+        for (auto& i : v)
+        {
+            const int rank = i.key <= a ? 0 : i.key <= b ? 1 : i.key <= d ? 2 : 3;
+            static const char* const words[] = { "passt sehr gut in den Mix", "passt gut in den Mix", "geht", "passt weniger" };
+            const juce::uint32 colours[] = { 0xff9ddc62, 0xffd8d060, 0xffb8935a, 0xff7a6656 };
+            i.kind = words[rank]; i.colour = juce::Colour (colours[rank]); i.strong = rank == 0;
+        }
+    }
     void updateAmp()
     {
         const auto f = ampFile ? ampFile() : kompass::lastAmp();
@@ -172,5 +220,11 @@ private:
     bool ampKnown = false, ampHasCab = false;
     int ampVersion = 0, calls = 0, wanted = 0, hiddenCount = 0;
     std::map<juce::String, float> fits;
+    int mode = 0;
+    mixfit::Mix mix;
+    juce::Time mixTime;
+    std::unique_ptr<mixfit::Judge> judge;
+    irtools::Curve song {};
+    float songMean = 0;
 };
 } // namespace kb

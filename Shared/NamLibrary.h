@@ -5,6 +5,7 @@
 
 #include <juce_data_structures/juce_data_structures.h>
 #include <map>
+#include <string_view>
 #include <set>
 #include "NamAnalysis.h"
 #include "GainSeries.h"
@@ -16,11 +17,22 @@ struct Entry
 {
     juce::File file;
     juce::String name, folder, gear;                 // gear = Angaben aus der Datei (Hersteller, Modell, Art)
-    bool measured = false, broken = false;
+    bool measured = false, broken = false, a2 = false;
     Measurement m;
     juce::String kind() const { return juce::String (gainName (m.gain)) + (m.cab > 0.5f ? juce::String::fromUTF8 (" · mit Box") : juce::String()); }
 };
 using EntryPtr = std::shared_ptr<const Entry>;
+
+// A2-Profile sind neuer und kommen mit gut einem Drittel der Rechenleistung aus. Die Bauart steht am Anfang der Datei
+inline bool isA2File (const juce::File& f)
+{
+    juce::FileInputStream is (f);
+    if (! is.openedOk() || gainrun::isSeriesFile (f)) return false;
+    juce::HeapBlock<char> head (16384);
+    const int n = is.read (head.get(), 16384);
+    const std::string_view s (head.get(), (size_t) juce::jmax (0, n));
+    return s.find ("SlimmableContainer") != s.npos || s.find ("\"slimmable\"") != s.npos;
+}
 
 // Ein Profil messen – oder das gemerkte Ergebnis nehmen
 inline Cache::Item measureFile (const juce::File& f, const std::function<bool()>& stop = {})
@@ -113,10 +125,10 @@ public:
     static kb::Ratings& ratings() { static kb::Ratings r (settings()); return r; }              // Sterne und Notizen, in allen Klangbild-Plugins dieselben
 
 private:
-    EntryPtr make (const juce::File& f, const Cache::Item* it) const
+    EntryPtr make (const juce::File& f, const Cache::Item* it, bool a2) const
     {
         auto e = std::make_shared<Entry>();
-        e->file = f;
+        e->file = f; e->a2 = a2;
         e->name = f.getFileNameWithoutExtension();
         const auto parent = f.getParentDirectory();
         e->folder = parent == root ? juce::String() : parent.getRelativePathFrom (root);
@@ -134,7 +146,7 @@ private:
             {
                 Cache::Item c;
                 const bool known = Cache::get().find (it.getFile(), c);
-                list.push_back (make (it.getFile(), known ? &c : nullptr));
+                list.push_back (make (it.getFile(), known ? &c : nullptr, isA2File (it.getFile())));
                 if (known) { ++done; if (c.broken) ++broken; }
             }
             if ((int) list.size() >= maxFiles) break;
@@ -151,7 +163,7 @@ private:
             if (threadShouldExit()) break;
             {
                 const juce::ScopedLock sl (lock);
-                entries[i] = make (list[i]->file, &it);
+                entries[i] = make (list[i]->file, &it, list[i]->a2);
             }
             if (it.broken) ++broken;
             ++done; ++fresh;

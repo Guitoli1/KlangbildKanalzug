@@ -66,7 +66,7 @@ public:
             if (kompass::hidden().has (e->file)) { ++hiddenCount; continue; }
             CollectionItem i;
             i.file = e->file; i.name = e->name; i.measured = e->measured; i.broken = e->broken;
-            juce::StringArray a { e->gear, e->folder }; a.removeEmptyStrings();
+            juce::StringArray a { e->a2 ? "A2" : "", e->gear, e->folder }; a.removeEmptyStrings();
             i.info = a.joinIntoString (juce::String::fromUTF8 (" · "));
             if (e->measured)
             {
@@ -80,7 +80,7 @@ public:
     }
     juce::StringArray sortNames() const override
     {
-        juce::StringArray a { "Name", "Clean zuerst", "High-Gain zuerst", "Dunkel zuerst", "Hell zuerst", "Dynamisch zuerst", juce::String::fromUTF8 ("Ähnlich wie jetzt") };
+        juce::StringArray a { "Name", "Clean zuerst", "High-Gain zuerst", "Dunkel zuerst", "Hell zuerst", "Dynamisch zuerst", juce::String::fromUTF8 ("Ähnlich wie jetzt"), "A2 zuerst" };
         if (partnerKnown) a.add (juce::String::fromUTF8 ("Partner für ") + partnerName);
         return a;
     }
@@ -103,6 +103,7 @@ public:
         for (auto& i : v)
         {
             const auto it = measured.find (i.file.getFullPathName());
+            if (m0 == 7) { i.key = it != measured.end() && it->second->a2 ? 0.0f : 1.0f; continue; }
             if (it == measured.end()) continue;
             const auto& m = it->second->m;
             i.key = m0 == 1 ? m.gain : m0 == 2 ? -m.gain : m0 == 3 ? m.bright : m0 == 4 ? -m.bright : m0 == 5 ? -m.dynamics
@@ -133,7 +134,7 @@ public:
     juce::String curveTitle() const override { return searchesPartner() ? "A + B GEMISCHT  /  GESTRICHELT: ZIELKLANG" : "KLANG BEI LAUTEM SPIEL"; }
 
 private:
-    static constexpr int partnerMode = 7;
+    static constexpr int partnerMode = 8;
     void updatePartner()
     {
         partnerKnown = false;

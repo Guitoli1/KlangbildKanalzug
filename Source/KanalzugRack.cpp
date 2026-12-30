@@ -16,8 +16,8 @@ const std::vector<kb::RackControl>& controlsFor (int item, int slotType)
     static const std::vector<kb::RackControl> fixed[KP::numFixed] = {
         /* kal   */ { { "mode", "MODUS" }, { "iface", "MAX. EINGANG" }, { "ref", "REFERENZ" }, { "target", "ZIEL-SPITZE" }, { "trim", "FEINABGLEICH" } },
         /* drive */ { { "mode", "CHARAKTER" }, { "drive", "DRIVE" }, { "tone", "TON" }, { "level", "PEGEL" } },
-        /* duo   */ { { "in", "EINGANG" }, { "gate", "NOISE GATE" }, { "gain_a", "GAIN A" }, { "level_a", "PEGEL A" }, { "blend", "A / B" }, { "level_b", "PEGEL B" }, { "gain_b", "GAIN B" }, { "out", "AUSGANG" } },
-        /* box   */ { { "level_a", "PEGEL A" }, { "blend", "A / B" }, { "level_b", "PEGEL B" }, { "lowcut", "LOW CUT" }, { "highcut", "HIGH CUT" }, { "mic", "MIKROFON" }, { "out", "AUSGANG" } },
+        /* duo   */ { { "in", "EINGANG" }, { "gate", "NOISE GATE" }, { "gain_a", "GAIN A" }, { "level_a", "PEGEL A" }, { "blend", "A / B" }, { "level_b", "PEGEL B" }, { "gain_b", "GAIN B" }, { "touch", "ANSCHLAG", "A / B", "AUS" }, { "touch_thr", "UMSCHLAG" }, { "out", "AUSGANG" } },
+        /* box   */ { { "level_a", "PEGEL A" }, { "blend", "A / B" }, { "level_b", "PEGEL B" }, { "lowcut", "LOW CUT" }, { "highcut", "HIGH CUT" }, { "mic", "MIKROFON" }, { "life", "LEBEN" }, { "out", "AUSGANG" } },
         /* opto  */ { { "pr", "PEAK REDUCTION" }, { "gain", "GAIN" }, { "emphasis", "EMPHASIS" }, { "mix", "MIX" }, { "limit", "ARBEITSWEISE", "LIMIT", "COMPRESS" }, { "tube", "R\xc3\x96HRE" } },
         /* eq    */ kb::rackeq::controls(),
         /* raum  */ { { "d_on", "DOUBLER" }, { "d_mix", "MIX" }, { "e_on", "ECHO" }, { "e_time", "ZEIT" }, { "e_fb", "FEEDBACK" }, { "e_mix", "MIX" },
@@ -103,6 +103,9 @@ bool KanalzugRackModel::controlState (int item, const juce::String& id, juce::St
     if (item == KP::duo && id.startsWith ("gain_"))
         if (auto* d = dynamic_cast<DuoAudioProcessor*> (&module (item)))
             return d->hasGain (id == "gain_a" ? 0 : 1);
+    if (item == KP::duo && (id == "blend" || id == "touch_thr"))     // der Anschlag mischt: Der Regler A/B ruht
+        if (auto* d = dynamic_cast<DuoAudioProcessor*> (&module (item)))
+            return d->isTouchOn() == (id == "touch_thr");
     if (item == KP::box && id == "mic")
         if (auto* b = dynamic_cast<BoxAudioProcessor*> (&module (item)))
             return b->hasMic();
@@ -114,7 +117,7 @@ bool KanalzugRackModel::controlState (int item, const juce::String& id, juce::St
     return division ? synced : ! synced;
 }
 
-juce::String KanalzugRackModel::dimmedText (int, const juce::String& id) { return isRate (id) ? juce::String ("IM TAKT") : juce::String(); }
+juce::String KanalzugRackModel::dimmedText (int item, const juce::String& id) { return item == KP::duo && id == "blend" ? juce::String ("ANSCHLAG") : isRate (id) ? juce::String ("IM TAKT") : juce::String(); }
 
 void KanalzugRackModel::curves (int item, const std::vector<double>& freqs, std::vector<std::vector<float>>& db)
 {

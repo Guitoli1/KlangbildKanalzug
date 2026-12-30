@@ -23,6 +23,13 @@ DuoAudioProcessorEditor::DuoAudioProcessorEditor (DuoAudioProcessor& p)
     setupSwitch (modeSwitch,  "mode",      "STEREO", "MIX");
     setupSwitch (phaseSwitch, "phase_b",   "GEDREHT", "NORMAL");
     setupSwitch (normSwitch,  "normalize", "AN", "AUS");
+    // Sparen erscheint, sobald ein A2-Profil geladen ist
+    saveSwitch.setButtonText ("x");
+    saveSwitch.getProperties().set ("onText", juce::String ("AN")); saveSwitch.getProperties().set ("offText", juce::String ("AUS"));
+    saveSwitch.getProperties().set ("lamp", (int) lampGreen.getARGB());
+    saveSwitch.setTooltip (juce::String (juce::CharPointer_UTF8 ("A2-Profile rechnen mit ihrer kleinen Fassung. Das spart rund ein Drittel ihrer Rechenleistung und klingt ein wenig anders")));
+    saveSwitch.onClick = [this] { proc.setSaving (saveSwitch.getToggleState()); };
+    addChildComponent (saveSwitch);
 
     for (int s = 0; s < 2; ++s)
     {
@@ -41,6 +48,7 @@ DuoAudioProcessorEditor::DuoAudioProcessorEditor (DuoAudioProcessor& p)
         addAndMakeVisible (cb);
     }
 
+    addAndMakeVisible (touchPanel);
     addAndMakeVisible (vuLeft);
     addAndMakeVisible (vuRight);
 
@@ -120,6 +128,8 @@ void DuoAudioProcessorEditor::refreshInfo()
         k.slider.setAlpha (info[(size_t) s].steps > 1 ? 1.0f : 0.35f);
     }
     lastVersion = proc.modelVersion.load();
+    saveSwitch.setVisible (info[0].a2 || info[1].a2);
+    saveSwitch.setToggleState (proc.isSaving(), juce::dontSendNotification);
     repaint();
 }
 
@@ -131,6 +141,14 @@ void DuoAudioProcessorEditor::timerCallback()
 
     if (proc.modelVersion.load() != lastVersion)
         refreshInfo();
+
+    // Solange der Anschlag mischt, ruht der A/B-Regler
+    if (const bool t = proc.isTouchOn(); t != lastTouch)
+    {
+        lastTouch = t;
+        blendKnob->slider.setEnabled (! t); blendKnob->slider.setAlpha (t ? 0.35f : 1.0f);
+        touchPanel.repaint();
+    }
 
     const bool gate = proc.gateOpen.load();
     if (gate != lastGate)
@@ -281,7 +299,7 @@ void DuoAudioProcessorEditor::paint (juce::Graphics& g)
     juce::String hint = juce::String (juce::CharPointer_UTF8 (".nam und .kbgain einfach auf Kanal A oder B ziehen"));
     if (proc.getLatencySamples() > 0)
         hint << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  Latenz ")) << proc.getLatencySamples() << " Samples";
-    g.drawText (hint, juce::Rectangle<float> (44.0f, 118.0f, 520.0f, 16.0f), juce::Justification::centredLeft);
+    g.drawFittedText (hint, 44, 112, 240, 32, juce::Justification::topLeft, 2, 1.0f);
 
     // Frontplatte
     const auto fp = faceplate.toFloat();
@@ -360,6 +378,11 @@ void DuoAudioProcessorEditor::paint (juce::Graphics& g)
     const auto pa = pilotArea.toFloat();
     VintageLookAndFeel::drawJewel (g, juce::Rectangle<float> (34.0f, 34.0f).withCentre ({ pa.getCentreX(), pa.getY() + 30.0f }), lampRed, true);
     drawEngraved (g, "BETRIEB", juce::Rectangle<float> (pa.getX(), pa.getY() + 52.0f, pa.getWidth(), 16.0f), lnf.labelFont (12.0f, 0.14f), juce::Justification::centred);
+    if (saveSwitch.isVisible())
+    {
+        drawEngraved (g, "A2 SPAREN", saveLabel.toFloat(), lnf.labelFont (12.0f, 0.14f), juce::Justification::centred);
+        return;
+    }
     const auto tag = juce::Rectangle<float> (pa.getWidth() - 16.0f, 26.0f).withCentre ({ pa.getCentreX(), pa.getBottom() - 24.0f });
     g.setColour (ink.withAlpha (0.85f));
     g.fillRoundedRectangle (tag, 3.0f);
@@ -373,6 +396,8 @@ void DuoAudioProcessorEditor::resized()
     const int W = getWidth();
     vuRight.setBounds (W - 36 - 200, 20, 200, 130);
     vuLeft.setBounds (W - 36 - 200 - 16 - 200, 20, 200, 130);
+
+    touchPanel.setBounds (292, 16, 346, 138);
 
     faceplate = { 24, 178, W - 48, 362 };
     auto inner = faceplate.reduced (24, 14);
@@ -425,6 +450,8 @@ void DuoAudioProcessorEditor::resized()
     // Ausgang
     outKnob->slider.setBounds (sec (4).getX(), sec (4).getY() + 48, sec (4).getWidth(), sliderH);
     pilotArea = juce::Rectangle<int> (sec (4).getX(), sec (4).getY() + 48 + 140, sec (4).getWidth(), 140);
+    saveSwitch.setBounds (juce::Rectangle<int> (104, 34).withCentre ({ pilotArea.getCentreX() + 8, pilotArea.getBottom() - 46 }));
+    saveLabel = { pilotArea.getX(), pilotArea.getBottom() - 26, pilotArea.getWidth(), 16 };
 
     renderTextures();
     collection.setBounds (getLocalBounds());

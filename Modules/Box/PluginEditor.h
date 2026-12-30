@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "VintageUI.h"
 #include "IrSource.h"
+#include "SpeakerPanel.h"
 
 class BoxAudioProcessorEditor : public juce::AudioProcessorEditor,
                                 public juce::FileDragAndDropTarget,
@@ -65,6 +66,8 @@ private:
     std::array<BoxAudioProcessor::SlotInfo, 2> info;
     int lastVersion = -1, dragSlot = -1;
     juce::String alignText;
+    SpeakerPanel speakerPanel { proc, lnf };
+    juce::TooltipWindow tooltips { this, 700 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BoxAudioProcessorEditor)
 };

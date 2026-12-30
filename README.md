@@ -44,6 +44,11 @@ wird mit dem Song bzw. Preset gespeichert.
   (*Ausgewogen*, *Mehr Klarheit*, *Mehr Druck*), und dreht bei Bedarf gleich die Phase.
 - **Mikrofon bewegen:** Lade in der Box eine Mikrofonfahrt aus Klangbild Atlas (`.kbmic`), dann stellt der Regler *Mikrofon* die Position ein. Jede Szene
   merkt sich ihre eigene Stellung.
+- **Anschlag wählt den Amp:** Im Duo auf *Anschlag* stellen, dann klingen leise Töne nach Amp A und feste nach Amp B. *Lernen* stellt alles ein.
+  Gemessen wird immer die unbearbeitete Gitarre am Eingang des Kanalzugs, auch wenn davor Drive, Opto oder Pedale stecken. Jede Szene merkt sich ihre Einstellung.
+- **Lebendige Box:** Der Regler *Leben* in der Box lässt den Lautsprecher bei festen Anschlägen nachgeben und leicht zerren, wie in echt.
+- **Passt in den Mix:** Kennt Klangbild Atlas deinen Song, ordnet die Box-Karte danach, welche Box seine Lücken am besten füllt.
+- **A2 sparen:** Der Schalter erscheint im Duo, sobald ein A2-Profil geladen ist, und gilt für die Amps aller Szenen.
 - **NAM-Pedal:** Das Profil gilt je Steckplatz, nicht je Szene. An/Aus und Regler merkt sich jede Szene.
 - **Pedaltyp:** Steckplatz anklicken, oben rechts unter **PEDALTYP** das Pedal wählen. Jeder Steckplatz merkt
   sich die Einstellungen aller schon benutzten Pedale – beim Zurückwechseln ist alles wieder da.
@@ -66,7 +71,7 @@ wird mit dem Song bzw. Preset gespeichert.
   Schwell blendet in 2 s aus. Danach wird das Modul geleert; beim Wiedereinschalten kommt kein alter Rest.
 - **Gleichbleibende Verzögerung:** In Logic bleibt die Verzögerung in allen Szenen gleich. Nutzt eine Szene den Schwell, sind es
   überall 3 ms. Das eigene Programm für die Bühne rechnet ohne diesen Ausgleich, also immer so schnell wie möglich.
-- **Duo spart Rechenleistung:** Steht *A / B* ganz auf einer Seite, schläft das andere Profil nach 2 s – außer eine Szene braucht es.
+- **Duo spart Rechenleistung:** Steht *A / B* ganz auf einer Seite, schläft das andere Profil nach 2 s – außer eine Szene braucht es oder der *Anschlag* wählt den Amp.
 - **Harmonie** steht am besten hinter Amp und Box, aber vor dem Raum (z. B. Pedal 3): Verzerrung stört die Erkennung nicht, Hall schon.
 - Standardmäßig an: Kalibrator, Duo, Box, Raum. Aus: Gate, Pedale, Drive, Opto, EQ.
 - **Ein Sound = ein Preset:** Über das Preset-Menü von Logic („Speichern unter …“) wird der komplette

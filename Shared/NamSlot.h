@@ -7,6 +7,7 @@
 #include <juce_core/juce_core.h>
 #include "NAM/dsp.h"
 #include "NAM/get_dsp.h"
+#include "NAM/slimmable.h"
 // Der Resampler stammt aus dem iPlug2-Umfeld und erwartet diese beiden Symbole
 namespace iplug { constexpr double PI = 3.14159265358979323846; }
 #ifndef DEFAULT_BLOCK_SIZE
@@ -21,12 +22,13 @@ public:
     virtual ~NamSlot() = default;
 
     // Lädt eine .nam-Datei. Gibt im Fehlerfall nullptr zurück und füllt error.
-    static std::unique_ptr<NamSlot> load (const juce::File& file, double hostRate, int maxBlock, juce::String& error)
+    // slim: A2-Profile bringen eine kleinere Fassung mit, die weniger Rechenleistung braucht
+    static std::unique_ptr<NamSlot> load (const juce::File& file, double hostRate, int maxBlock, juce::String& error, bool slim = false)
     {
-        return load ([&file] { return nam::get_dsp (std::filesystem::path (file.getFullPathName().toStdString())); }, file, hostRate, maxBlock, error);
+        return load ([&file] { return nam::get_dsp (std::filesystem::path (file.getFullPathName().toStdString())); }, file, hostRate, maxBlock, error, slim);
     }
 
-    static std::unique_ptr<NamSlot> load (const std::function<std::unique_ptr<nam::DSP>()>& make, const juce::File& file, double hostRate, int maxBlock, juce::String& error)
+    static std::unique_ptr<NamSlot> load (const std::function<std::unique_ptr<nam::DSP>()>& make, const juce::File& file, double hostRate, int maxBlock, juce::String& error, bool slim = false)
     {
         auto slot = std::make_unique<NamSlot>();
         try
@@ -49,6 +51,11 @@ public:
             return nullptr;
         }
 
+        if (auto* s = dynamic_cast<nam::SlimmableModel*> (slot->model.get()))
+        {
+            slot->a2 = true;
+            if (slim) s->SetSlimmableSize (0.0);
+        }
         slot->file = file;
         slot->name = file.getFileNameWithoutExtension();
         slot->hasLoudness = slot->model->HasLoudness();
@@ -107,7 +114,7 @@ public:
 
     juce::File file;
     juce::String name;
-    bool hasLoudness = false;
+    bool hasLoudness = false, a2 = false;            // a2: lässt sich verkleinern
     double loudnessDb = 0.0, modelRate = 48000.0;
 
 private:

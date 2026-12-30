@@ -37,6 +37,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout DuoAudioProcessor::createLay
         l.add (std::make_unique<APF> (juce::ParameterID { id, 1 }, name, juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f,
             Attr().withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v)) + " %"; })
                   .withValueFromStringFunction ([] (const juce::String& s) { return s.getFloatValue(); })));
+    // Anschlag steuert A/B: leise = A, fest = B
+    l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "touch", 1 }, "Anschlag steuert A/B", false));
+    l.add (std::make_unique<APF> (juce::ParameterID { "touch_thr", 1 }, "Umschlagpunkt", juce::NormalisableRange<float> (-60.0f, 0.0f, 0.1f), -18.0f, dbAttr()));
+    l.add (std::make_unique<APF> (juce::ParameterID { "touch_width", 1 }, juce::String (juce::CharPointer_UTF8 ("\xc3\x9c" "bergang")), juce::NormalisableRange<float> (2.0f, 30.0f, 0.1f), 10.0f,
+        Attr().withStringFromValueFunction ([] (float v, int) { return juce::String (v, 1) + " dB"; }).withValueFromStringFunction ([] (const juce::String& s) { return s.getFloatValue(); })));
+    l.add (std::make_unique<APF> (juce::ParameterID { "touch_rel", 1 }, juce::String (juce::CharPointer_UTF8 ("R\xc3\xbc" "ckweg")), juce::NormalisableRange<float> (30.0f, 3000.0f, 1.0f, 0.4f), 250.0f,
+        Attr().withStringFromValueFunction ([] (float v, int) { return v < 1000.0f ? juce::String (juce::roundToInt (v)) + " ms" : juce::String (v * 0.001f, 1) + " s"; })
+              .withValueFromStringFunction ([] (const juce::String& s) { return s.containsIgnoreCase ("ms") ? s.getFloatValue() : s.containsIgnoreCase ("s") ? s.getFloatValue() * 1000.0f : s.getFloatValue(); })));
     return l;
 }
 
@@ -51,6 +59,8 @@ DuoAudioProcessor::DuoAudioProcessor()
     pPhaseB = apvts.getRawParameterValue ("phase_b");  pNorm = apvts.getRawParameterValue ("normalize");
     pOut = apvts.getRawParameterValue ("out");
     pGain = { apvts.getRawParameterValue ("gain_a"), apvts.getRawParameterValue ("gain_b") };
+    pTouch = apvts.getRawParameterValue ("touch");            pTouchThr = apvts.getRawParameterValue ("touch_thr");
+    pTouchWidth = apvts.getRawParameterValue ("touch_width"); pTouchRel = apvts.getRawParameterValue ("touch_rel");
 }
 
 DuoAudioProcessor::~DuoAudioProcessor()
@@ -71,7 +81,7 @@ bool DuoAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
 //==============================================================================
 bool DuoAudioProcessor::loadModel (int s, const juce::File& file, juce::String& error)
 {
-    auto fresh = gainrun::loadAmp (file, sr, maxBlock, error);
+    auto fresh = gainrun::loadAmp (file, sr, maxBlock, error, saving);
     {
         const juce::ScopedLock il (infoLock);
         slotErrors[(size_t) s] = fresh ? juce::String() : error;
@@ -94,6 +104,19 @@ bool DuoAudioProcessor::loadModel (int s, const juce::File& file, juce::String& 
     updateLatency();
     modelVersion++;
     return true;
+}
+
+void DuoAudioProcessor::setSaving (bool on)
+{
+    if (saving == on) return;
+    saving = on;
+    apvts.state.setProperty ("sparen", on, nullptr);
+    for (int s = 0; s < 2; ++s)
+    {
+        juce::String error;
+        if (const auto i = getSlotInfo (s); i.loaded && i.a2) loadModel (s, i.file, error);
+    }
+    if (onSaving) onSaving (on);
 }
 
 void DuoAudioProcessor::clearModel (int s)
@@ -125,7 +148,9 @@ DuoAudioProcessor::SlotInfo DuoAudioProcessor::getSlotInfo (int s) const
         info.name = slot->name;
         info.file = slot->file;
         info.steps = slot->numSteps();
+        info.a2 = slot->a2;
         info.details = (info.steps > 0 ? "Gain-Reihe, " + juce::String (info.steps) + juce::String (juce::CharPointer_UTF8 (" Stufen \xc2\xb7 ")) : juce::String()) + juce::String (slot->modelRate / 1000.0, 1) + " kHz";
+        if (slot->a2) info.details = (saving ? "A2 sparsam" : "A2") + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + info.details;
         if (slot->isResampling())
             info.details << juce::String (juce::CharPointer_UTF8 (" (umgerechnet)"));
         if (slot->hasLoudness && info.steps == 0)
@@ -156,6 +181,7 @@ void DuoAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     inD.assign ((size_t) maxBlock, 0.0);
     outA.assign ((size_t) maxBlock, 0.0);
     outB.assign ((size_t) maxBlock, 0.0);
+    for (auto* v : { &rawIn, &heardA, &heardB }) v->assign ((size_t) maxBlock, 0.0f);
 
     {
         const juce::SpinLock::ScopedLockType lock (slotLock);
@@ -172,6 +198,8 @@ void DuoAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     init (smB, juce::Decibels::decibelsToGain (pLevelB->load()));
     init (smBlend, pBlend->load() * 0.01f);
     init (smOut, juce::Decibels::decibelsToGain (pOut->load()));
+    init (smTouch, isTouchOn() ? 1.0f : 0.0f);
+    follower.prepare (sr);
 
     rest = {};
     for (auto& f : swapFade) f.prepare (sr);
@@ -219,13 +247,17 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
     // Unhörbares Modell schlafen legen. Wird es wieder gebraucht, läuft es 0,2 s still mit
     // (bis es seine Vorgeschichte kennt) und wird erst dann eingeblendet.
+    // Steuert der Anschlag die Mischung, werden immer beide gebraucht.
     const float wantBlend = pBlend->load() * 0.01f;
+    const bool touchOn = isTouchOn();
+    follower.set ({ pTouchThr->load(), pTouchWidth->load(), pTouchRel->load() });
+    const bool learning = learner.wants();
     bool warming = false;
     for (int s = 0; s < 2; ++s)
     {
         auto& z = rest[(size_t) s];
-        const bool wanted = s == 0 ? wantBlend < 0.9995f : wantBlend > 0.0005f;
-        if (wanted || smBlend.isSmoothing() || keepAwake[(size_t) s].load (std::memory_order_relaxed))
+        const bool wanted = touchOn || learning || (s == 0 ? wantBlend < 0.9995f : wantBlend > 0.0005f);
+        if (wanted || smBlend.isSmoothing() || smTouch.isSmoothing() || keepAwake[(size_t) s].load (std::memory_order_relaxed))
         {
             if (z.asleep) { z.asleep = false; z.warm = (s == 0 ? sa : sb) != nullptr ? (int) (0.2 * sr) : 0; }
             z.idle = 0;
@@ -234,7 +266,7 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         if (wanted && z.warm > 0) warming = true;
         z.warm = juce::jmax (0, z.warm - total);
     }
-    if (! warming) smBlend.setTargetValue (wantBlend);
+    if (! warming) { smBlend.setTargetValue (wantBlend); smTouch.setTargetValue (touchOn ? 1.0f : 0.0f); }
 
     auto normGain = [&] (NamSlot* s) { return (normalize && s && s->hasLoudness) ? (float) juce::Decibels::decibelsToGain (normTargetDb - s->loudnessDb) : 1.0f; };
     smA.setTargetValue (juce::Decibels::decibelsToGain (pLevelA->load()) * normGain (sa));
@@ -251,6 +283,7 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         for (int i = 0; i < n; ++i)
         {
             const float x = inR ? 0.5f * (L[pos + i] + inR[pos + i]) : L[pos + i];
+            rawIn[(size_t) i] = touchIn != nullptr && pos + i < touchLen ? touchIn[pos + i] : x;
             inD[(size_t) i] = (double) (x * smIn.getNextValue());
         }
 
@@ -276,20 +309,28 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
             const float a = swapFade[0].process ((float) align[0].process (outA[(size_t) i], target - latA) * smA.getNextValue());
             const float b = swapFade[1].process ((float) align[1].process (outB[(size_t) i], target - latB) * smB.getNextValue());
-            const float bl = smBlend.getNextValue();
+            const float bl = smBlend.getNextValue(), byTouch = smTouch.getNextValue(), at = follower.process (rawIn[(size_t) i]);
+            if (learning) { heardA[(size_t) i] = a; heardB[(size_t) i] = b; }
             const float og = smOut.getNextValue() * g;
 
             float l, r;
             if (stereoMode)
             {
                 // Stereo: A links, B rechts – der Mischregler wirkt als Balance
-                l = a * juce::jmin (1.0f, 2.0f * (1.0f - bl)) * og;
-                r = b * juce::jmin (1.0f, 2.0f * bl) * og;
+                const float s = byTouch > 0.0f ? bl + (at - bl) * byTouch : bl;
+                l = a * juce::jmin (1.0f, 2.0f * (1.0f - s)) * og;
+                r = b * juce::jmin (1.0f, 2.0f * s) * og;
             }
             else
             {
-                const float wA = std::cos (bl * juce::MathConstants<float>::halfPi);
-                const float wB = std::sin (bl * juce::MathConstants<float>::halfPi);
+                float wA = std::cos (bl * juce::MathConstants<float>::halfPi);
+                float wB = std::sin (bl * juce::MathConstants<float>::halfPi);
+                if (byTouch > 0.0f)
+                {
+                    float tA, tB;
+                    touch::weights (at, tA, tB);
+                    wA += (tA - wA) * byTouch; wB += (tB - wB) * byTouch;
+                }
                 l = r = (a * wA + b * wB) * og;
             }
 
@@ -300,7 +341,11 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             peakL = juce::jmax (peakL, std::abs (l));
             peakR = juce::jmax (peakR, std::abs (r));
         }
+        if (learning) learner.feed (rawIn.data(), heardA.data(), heardB.data(), n);
     }
+    touchIn = nullptr;
+    touchLevel.store (follower.level());
+    touchAt.store (follower.position());
 
     if (R == nullptr)
         vuStateR = vuStateL;
@@ -309,6 +354,36 @@ void DuoAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     meterL.store (juce::jmax (peakL, meterL.load()));
     meterR.store (juce::jmax (R ? peakR : peakL, meterR.load()));
     gateOpen.store (! gateOn || gateIsOpen);
+}
+
+//==============================================================================
+void DuoAudioProcessor::setParam (const char* id, float v)
+{
+    auto* p = apvts.getParameter (id);
+    p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 (v)); p->endChangeGesture();
+}
+
+void DuoAudioProcessor::startLearning() { learner.arm (sr); }
+
+juce::String DuoAudioProcessor::finishLearning()
+{
+    if (learner.get() != touch::Learner::finished) return {};
+    const bool both = getSlotInfo (0).loaded && getSlotInfo (1).loaded;
+    const auto r = learner.evaluate (both);
+    if (! r.ok) return r.problem;
+    setParam ("touch_thr", r.threshold); setParam ("touch_width", r.width); setParam ("touch", 1.0f);
+    if (r.flip) setParam ("phase_b", pPhaseB->load() > 0.5f ? 0.0f : 1.0f);
+    // Am Umschlagpunkt gleich laut: den lauteren Kanal leiser stellen, damit nichts übersteuert. Bei großem Unterschied kommt der leisere entgegen
+    if (r.hasLevels && std::abs (r.levelB) > 0.3f)
+    {
+        const bool lowerB = r.levelB < 0;
+        const float apart = std::abs (r.levelB), loud = (lowerB ? pLevelB : pLevelA)->load(), quiet = (lowerB ? pLevelA : pLevelB)->load();
+        const float down = juce::jlimit (0.0f, loud + 24.0f, juce::jmax (juce::jmin (apart, 12.0f), apart - (12.0f - quiet)));
+        setParam (lowerB ? "level_b" : "level_a", loud - down);
+        if (apart - down > 0.05f) setParam (lowerB ? "level_a" : "level_b", juce::jmin (12.0f, quiet + apart - down));
+    }
+    const auto db = [] (float v) { return juce::String (juce::roundToInt (v)); };
+    return juce::String (juce::CharPointer_UTF8 ("Gelernt: leise ")) + db (r.soft) + ", fest " + db (r.hard) + " dB" + (r.hasLevels ? juce::String (juce::CharPointer_UTF8 (". Beide sind dazwischen gleich laut")) : juce::String());
 }
 
 //==============================================================================
@@ -325,11 +400,16 @@ void DuoAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
         return;
 
     auto tree = juce::ValueTree::fromXml (*xml);
+    // Aus der Zeit vor „Anschlag“ gespeichert: aus, statt die jetzige Stellung zu behalten
+    if (! tree.getChildWithProperty ("id", "touch").isValid()) tree.appendChild ({ "PARAM", { { "id", "touch" }, { "value", 0.0f } } }, nullptr);
     apvts.replaceState (tree);
     for (auto* p : getParameters())
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
             rp->setValueNotifyingHost (rp->convertTo0to1 (rp->convertFrom0to1 (rp->getValue())));
 
+    if (tree.hasProperty ("sparen")) saving = tree["sparen"];        // Presets von früher lassen den Schalter, wie er ist
+    else if (saving) apvts.state.setProperty ("sparen", true, nullptr);
+    if (onSaving) onSaving (saving);
     for (int s = 0; s < 2; ++s)
     {
         const juce::String path = tree.getProperty (s == 0 ? "pathA" : "pathB").toString();

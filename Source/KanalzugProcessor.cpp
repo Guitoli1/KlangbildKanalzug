@@ -294,7 +294,7 @@ void KanalzugAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
             r.inst[(size_t) i]->setPlayConfigDetails (2, 2, sr, maxBlock);
             r.inst[(size_t) i]->prepareToPlay (sr, maxBlock);
         }
-        r.history.setSize (2, juce::nextPowerOfTwo (2 * maxBlock + (int) (0.2 * sr)));
+        r.history.setSize (3, juce::nextPowerOfTwo (2 * maxBlock + (int) (0.2 * sr)));
         r.history.clear();
         r.written = r.readPos = 0; r.target = -1; r.busy.store (0);
     }
@@ -327,6 +327,7 @@ void KanalzugAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     smOut.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (pOut->load()));
     vuCoef = (float) (1.0 - std::exp (-1.0 / (0.01 * sr)));
     vuStateL = vuStateR = 0;
+    guitar.assign ((size_t) juce::nextPowerOfTwo (maxBlock + (int) (0.5 * sr)), 0.0f); guitarNow.assign ((size_t) maxBlock, 0.0f); guitarAt = 0;
     tunerTap.prepare (sr);
     recorder.prepare (sr);
     lastWah = pWah->load();
@@ -451,7 +452,8 @@ void KanalzugAudioProcessor::updateLatency()
             if (! s.used || compiled[(size_t) i].rig[0] != r) continue;
             const auto on = s.values.find ("main/on_duo"), bl = s.values.find ("duo/blend");
             if (on == s.values.end() || on->second < 0.5f || bl == s.values.end()) continue;
-            a = a || bl->second < 99.95f; b = b || bl->second > 0.05f;
+            const bool both = usesTouch (s);
+            a = a || both || bl->second < 99.95f; b = b || both || bl->second > 0.05f;
         }
         d->keepAwake[0].store (a); d->keepAwake[1].store (b);
     }
@@ -535,7 +537,13 @@ int KanalzugAudioProcessor::rigFor (int k, const std::array<juce::String, 2>& fi
 
 std::unique_ptr<juce::AudioProcessor> KanalzugAudioProcessor::makeRig (int k)
 {
-    if (k == 0) return std::make_unique<DuoAudioProcessor>();
+    if (k == 0)
+    {
+        auto d = std::make_unique<DuoAudioProcessor>();
+        d->setSaving (saving);
+        d->onSaving = [this] (bool on) { setSaving (on); };
+        return d;
+    }
     auto b = std::make_unique<BoxAudioProcessor>();
     b->ampFile = [this] { return ampInUse(); };
     b->measureAmp = [this] (const juce::File& f) { probe->start (f); };
@@ -547,9 +555,18 @@ int KanalzugAudioProcessor::audibleSlot (int item)
     const auto files = filesOf (*fixedProcessor (item));
     if (files[0].isEmpty() != files[1].isEmpty()) return files[0].isEmpty() ? 1 : 0;
     float blend = 0;
+    if (auto* d = dynamic_cast<DuoAudioProcessor*> (fixedProcessor (item)); d != nullptr && d->isTouchOn()) return 1;      // der Amp für feste Anschläge
     if (auto* d = dynamic_cast<DuoAudioProcessor*> (fixedProcessor (item))) blend = d->apvts.getRawParameterValue ("blend")->load();
     if (auto* b = dynamic_cast<BoxAudioProcessor*> (fixedProcessor (item))) blend = b->apvts.getRawParameterValue ("blend")->load();
     return blend > 50.05f ? 1 : 0;
+}
+
+// Sparen gilt für alle Amps, auch die der anderen Szenen
+void KanalzugAudioProcessor::setSaving (bool on)
+{
+    saving = on;
+    for (auto& p : rigs[0].inst)
+        if (auto* d = dynamic_cast<DuoAudioProcessor*> (p.get())) d->setSaving (on);
 }
 
 juce::File KanalzugAudioProcessor::loadedFile (int item, int slot)
@@ -595,6 +612,13 @@ void KanalzugAudioProcessor::rigToAllScenes (int index)
     compileScenes();
 }
 
+// Anschlag steuert A/B: Beide Amps gehören zur Szene, egal wo der Mischregler steht
+bool KanalzugAudioProcessor::usesTouch (const live::Scene& s)
+{
+    const auto t = s.values.find ("duo/touch");
+    return t != s.values.end() && t->second > 0.5f;
+}
+
 juce::String KanalzugAudioProcessor::sceneAmps (int index) const
 {
     const auto& s = scenes[(size_t) index];
@@ -602,18 +626,41 @@ juce::String KanalzugAudioProcessor::sceneAmps (int index) const
     if (! s.used || on == s.values.end() || on->second < 0.5f || bl == s.values.end()) return {};
     juce::StringArray a;
     auto name = [] (const juce::String& path) { return path.replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false).upToLastOccurrenceOf (".", false, false); };
-    if (s.files[0].isNotEmpty() && bl->second < 99.95f) a.add (name (s.files[0]));
-    if (s.files[1].isNotEmpty() && bl->second > 0.05f)  a.addIfNotAlreadyThere (name (s.files[1]));
-    return a.joinIntoString (" + ");
+    const bool both = usesTouch (s);                                 // leise / fest
+    if (s.files[0].isNotEmpty() && (both || bl->second < 99.95f)) a.add (name (s.files[0]));
+    if (s.files[1].isNotEmpty() && (both || bl->second > 0.05f))  a.addIfNotAlreadyThere (name (s.files[1]));
+    return a.joinIntoString (both ? " / " : " + ");
 }
 
 // Ein Gerät rechnen und dabei seinen Bedarf mitmessen
-void KanalzugAudioProcessor::runRig (int k, int index, juce::AudioBuffer<float>& b, int n)
+void KanalzugAudioProcessor::readGuitar (int n)
+{
+    int late = 0;                                                    // Laufzeit der Module vor dem Duo
+    for (int item : unpack (activeOrder))
+    {
+        if (item == duo) break;
+        if (const int hold = reserve[(size_t) item]; hold > 0) late += hold;
+        else if (isItemOn (item) && ! isSlot (item)) late += fixedProcessor (item)->getLatencySamples();
+        else if (isItemOn (item))
+        {
+            const auto& s = slots[(size_t) (item - numFixed)];
+            const auto t = (size_t) slotType (item);
+            if (s.ready[t].load (std::memory_order_acquire)) late += s.inst[t]->getLatencySamples();
+        }
+    }
+    const auto size = (juce::int64) guitar.size();
+    late = juce::jmin (late, (int) size - n);
+    if ((int) guitarNow.size() < n) guitarNow.resize ((size_t) n);
+    for (int i = 0; i < n; ++i) guitarNow[(size_t) i] = guitar[(size_t) ((guitarAt - n - late + i + 2 * size) % size)];
+}
+
+void KanalzugAudioProcessor::runRig (int k, int index, juce::AudioBuffer<float>& b, int n, const float* played)
 {
     auto& r = rigs[(size_t) k];
     auto& p = *r.inst[(size_t) index];
     p.setPlayHead (getPlayHead());
     midi.clear();
+    if (k == 0) static_cast<DuoAudioProcessor&> (p).setTouchInput (played, n);
     const auto t0 = juce::Time::getHighResolutionTicks();
     p.processBlock (b, midi);
     const auto c = (float) (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0) * sr / juce::jmax (1, n));
@@ -634,7 +681,7 @@ void KanalzugAudioProcessor::playIn (int k, int maxSamples)
         const int m = (int) juce::jmin ((juce::int64) juce::jmin (chunk, maxSamples, size - from), end - r.readPos);
         juce::AudioBuffer<float> t (tailBuf.getArrayOfWritePointers(), 2, m);
         for (int ch = 0; ch < 2; ++ch) t.copyFrom (ch, 0, r.history, ch, from, m);
-        runRig (k, r.target, t, m);
+        runRig (k, r.target, t, m, r.history.getReadPointer (2, from));
         r.readPos += m; r.played += m; maxSamples -= m;
     }
 }
@@ -677,11 +724,13 @@ void KanalzugAudioProcessor::processRigs (int item, juce::AudioBuffer<float>& st
     if (hold > 0) line.push (stereo, n);
 
     // Mitschreiben, womit sich das nächste Gerät einspielt
+    if (k == 0) readGuitar (n);
     const int size = r.history.getNumSamples();
     for (int done = 0; done < n;)
     {
         const int at = (int) (r.written % size), m = juce::jmin (n - done, size - at);
         for (int ch = 0; ch < 2; ++ch) r.history.copyFrom (ch, at, stereo, ch, done, m);
+        if (k == 0) r.history.copyFrom (2, at, guitarNow.data() + done, m);
         r.written += m; done += m;
     }
 
@@ -709,7 +758,7 @@ void KanalzugAudioProcessor::processRigs (int item, juce::AudioBuffer<float>& st
     else if (active == 1 && ! moving)
     {
         if (extra (only) > 0) line.read (stereo, n, extra (only));
-        runRig (k, only, stereo, n);
+        runRig (k, only, stereo, n, guitarNow.data());
     }
     else
     {
@@ -724,7 +773,7 @@ void KanalzugAudioProcessor::processRigs (int item, juce::AudioBuffer<float>& st
             juce::AudioBuffer<float> t (tailBuf.getArrayOfWritePointers(), 2, n);
             if (hold > 0) line.read (t, n, extra (i));
             else for (int ch = 0; ch < 2; ++ch) t.copyFrom (ch, 0, dry, ch, 0, n);
-            runRig (k, i, t, n);
+            runRig (k, i, t, n, guitarNow.data());
             for (int j = 0; j < n; ++j)
             {
                 const float g = run.mix.getNextValue();
@@ -978,6 +1027,7 @@ void KanalzugAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     juce::AudioBuffer<float> stereo (buffer.getArrayOfWritePointers(), 2, n);
     tunerTap.feed (stereo.getReadPointer (0), stereo.getReadPointer (1), n);
     recorder.feed (stereo.getReadPointer (0), stereo.getReadPointer (1), n);
+    for (int i = 0; i < n; ++i, ++guitarAt) guitar[(size_t) (guitarAt % (juce::int64) guitar.size())] = 0.5f * (stereo.getSample (0, i) + stereo.getSample (1, i));
     if (dry.getNumSamples() < n)
         dry.setSize (2, n, false, false, true);
     if (tailBuf.getNumSamples() < n)
@@ -1293,7 +1343,16 @@ void KanalzugAudioProcessor::compileScenes()
         for (auto& [key, p] : params)
         {
             const auto it = s.values.find (key);
-            if (it == s.values.end()) continue;
+            // Szenen aus der Zeit davor: „Anschlag“ und „Leben“ sind dort aus
+            static const std::map<juce::String, float> later { { "duo/touch", 0.0f }, { "box/life", 0.0f } };
+            if (it == s.values.end())
+            {
+                const auto l = later.find (key);
+                if (l == later.end() || ! runs (key.upToFirstOccurrenceOf ("/", false, false))) continue;
+                t.values.push_back ({ p, l->second });
+                t.rigValues[key.startsWith ("duo") ? 0 : 1].push_back (t.values.back());
+                continue;
+            }
             const auto id = key.upToFirstOccurrenceOf ("/", false, false).upToFirstOccurrenceOf (".", false, false);
             if (id == "main") mains.push_back ({ p, p->convertTo0to1 (it->second) });
             else if (runs (id))

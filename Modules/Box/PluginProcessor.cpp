@@ -56,6 +56,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout BoxAudioProcessor::createLay
     l.add (std::make_unique<APF> (juce::ParameterID { "mic", 1 }, "Mikrofon", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f,
         Attr().withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v)) + " %"; })
               .withValueFromStringFunction ([] (const juce::String& s) { return s.getFloatValue(); })));
+    // Lebendige Box: 0 = reine Impulsantwort
+    l.add (std::make_unique<APF> (juce::ParameterID { "life", 1 }, "Leben", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f,
+        Attr().withStringFromValueFunction ([] (float v, int) { return v < 0.05f ? juce::String ("Aus") : juce::String (juce::roundToInt (v)) + " %"; })
+              .withValueFromStringFunction ([] (const juce::String& s) { return s.getFloatValue(); })));
     return l;
 }
 
@@ -69,6 +73,7 @@ BoxAudioProcessor::BoxAudioProcessor()
     pPhaseB = apvts.getRawParameterValue ("phase_b"); pAlign = apvts.getRawParameterValue ("align");
     pLow = apvts.getRawParameterValue ("lowcut");     pHigh = apvts.getRawParameterValue ("highcut");
     pOut = apvts.getRawParameterValue ("out");        pMic = apvts.getRawParameterValue ("mic");
+    pLife = apvts.getRawParameterValue ("life");
 }
 
 bool BoxAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -237,7 +242,7 @@ BoxAudioProcessor::SlotInfo BoxAudioProcessor::getSlotInfo (int s) const
         info.details = juce::String (juce::roundToInt (ms)) + " ms " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7 "))
                      + juce::String (slot.rawRate / 1000.0, 1).replaceCharacter ('.', ',') + " kHz";
         if (ms > boxir::maxSeconds * 1000.0)
-            info.details << " (auf " << juce::roundToInt (boxir::maxSeconds * 1000.0) << " ms gekürzt)";
+            info.details << " (auf " << juce::roundToInt (boxir::maxSeconds * 1000.0) << " ms gek" << juce::String (juce::CharPointer_UTF8 ("\xc3\xbc")) << "rzt)";
     }
     return info;
 }
@@ -264,6 +269,7 @@ void BoxAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         c.reset();
     }
     for (auto& f : micFir) f.prepare (sr);
+    for (auto& d : driver) d.prepare (sr);
     prepared = true;
     if (rateChanged)
         rebuild();
@@ -318,7 +324,7 @@ void BoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const float* inR = inCh > 1 ? buffer.getReadPointer (1) : nullptr;
     const bool actA = active[0].load(), actB = active[1].load();
     const int nCh = stereoMode ? 2 : 1;
-    float peakL = 0, peakR = 0;
+    float peakL = 0, peakR = 0, coneTop = 0, work = 0;
 
     for (int pos = 0; pos < total; pos += maxBlock)
     {
@@ -331,6 +337,16 @@ void BoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             const float l = L[pos + i], r = inR ? inR[pos + i] : l;
             if (stereoMode) { a[i] = l; b[i] = r; }        // passt zum Stereo-Modus von Klangbild Duo
             else            { a[i] = b[i] = 0.5f * (l + r); }
+        }
+
+        // Lautsprecher vor der Faltung; im Mischbetrieb bekommen beide Boxen dasselbe Signal
+        if (const float life = pLife->load() * 0.01f; ! driver[0].idle (life) || (stereoMode && ! driver[1].idle (life)))
+        {
+            driver[0].process (a, n, life);
+            if (stereoMode) driver[1].process (b, n, life);
+            else std::copy (a, a + n, b);
+            coneTop = juce::jmax (coneTop, std::abs (driver[0].getCone()));
+            work = juce::jmax (work, driver[0].getWork(), stereoMode ? driver[1].getWork() : 0.0f);
         }
 
         auto convolve = [n] (juce::dsp::Convolution& c, juce::AudioBuffer<float>& buf)
@@ -377,6 +393,8 @@ void BoxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         }
     }
 
+    speakerWork.store (work);
+    speakerCone.store (juce::jmax (coneTop, speakerCone.load()));
     vuL.store (vuStateL);
     vuR.store (R ? vuStateR : vuStateL);
     meterL.store (juce::jmax (peakL, meterL.load()));
@@ -396,6 +414,8 @@ void BoxAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return;
     auto tree = juce::ValueTree::fromXml (*xml);
+    // Aus der Zeit vor „Leben“ gespeichert: aus, statt die jetzige Stellung zu behalten
+    if (! tree.getChildWithProperty ("id", "life").isValid()) tree.appendChild ({ "PARAM", { { "id", "life" }, { "value", 0.0f } } }, nullptr);
     apvts.replaceState (tree);
     for (auto* p : getParameters())
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
@@ -425,4 +445,3 @@ juce::AudioProcessorEditor* BoxAudioProcessor::createEditor() { return new BoxAu
 #ifndef KB_EMBEDDED
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new BoxAudioProcessor(); }
 #endif
-
